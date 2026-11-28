@@ -1,5 +1,7 @@
 # AWS Setup and Continuous Operation
 
+> Optional reference: this guide describes extended designs or experiments, not required setup. The current [master prompt](../AUTONOMOUS_DEVELOPMENT_MASTER_PROMPT.md) takes precedence. Start with one Sonnet session and focused on-demand workers; defer additional infrastructure and experimental features until needed.
+
 Status: proposed infrastructure design; not deployed or tested on an AWS VM.
 
 ## 1. Interactive startup

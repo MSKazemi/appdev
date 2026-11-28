@@ -1,5 +1,7 @@
 # Cost-aware Model Routing — Haiku-first
 
+> Optional reference: this guide describes extended designs or experiments, not required setup. The current [master prompt](../AUTONOMOUS_DEVELOPMENT_MASTER_PROMPT.md) takes precedence. Start with one Sonnet session and focused on-demand workers; defer additional infrastructure and experimental features until needed.
+
 Status: default operating policy, not a measured cost benchmark or implemented supervisor. Updated 2026-11-28. Optimize accepted, verified changes per unit of model usage; do not optimize token price alone. Keep the existing Claude subscription and respect its usage limits and terms.
 
 ## Default allocation

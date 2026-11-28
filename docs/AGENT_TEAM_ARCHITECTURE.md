@@ -1,5 +1,7 @@
 # Brain-led Cost-aware Agent Team Architecture
 
+> Optional reference: this guide describes extended designs or experiments, not required setup. The current [master prompt](../AUTONOMOUS_DEVELOPMENT_MASTER_PROMPT.md) takes precedence. Start with one Sonnet session and focused on-demand workers; defer additional infrastructure and experimental features until needed.
+
 ## Control and execution planes
 
 The Brain is the only team leader and scheduler. GitHub is the authoritative work record; a durable execution ledger tracks transient agent state. Agents perform bounded, evidence-producing work packets. The Integration role is the sole merge authority within the configured repository policy.

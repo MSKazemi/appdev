@@ -1,5 +1,7 @@
 # Continuous Development, Testing, Review and Merge Workflow
 
+> The simple master prompt is the initial operating mode. Keep these quality gates; a custom state machine implementation or separate agents for every role are not required.
+
 ## Initial reconciliation
 
 Discover the authorized target, read its repository policies and CI, inspect main HEAD and working tree, existing PRs, checks, reviews, GitHub Projects, epics, milestones and issues. Prefer work that repairs broken main, addresses critical defects, finishes eligible existing PRs or unblocks milestone work. Respect dependencies, deduplicate tasks and preserve unrelated user changes. Record unverified or inaccessible items.

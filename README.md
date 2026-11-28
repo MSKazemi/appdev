@@ -1,34 +1,23 @@
 # AWS Autonomous Development Pipeline
 
-A reusable Brain-led Claude Code engineering workflow for software projects with existing GitHub issues, epics, milestones and PRs. The default model policy is Haiku-first with a Sonnet Brain and independent Sonnet code review; deterministic operations do not require an LLM. Main is the permanent integration branch.
+A simple reusable Claude Code development prompt for existing applications with GitHub issues, epics, milestones and PRs. Start with one Sonnet Brain, temporary Haiku workers, Sonnet review and the application's existing tests/CI. No custom orchestration infrastructure is required.
 
-## Start here
+## Quick start
 
-| File | Purpose |
-| --- | --- |
-| [AUTONOMOUS_DEVELOPMENT_MASTER_PROMPT.md](AUTONOMOUS_DEVELOPMENT_MASTER_PROMPT.md) | Canonical complete prompt to give Claude Code in the target application repository. |
-| [Agent team architecture](docs/AGENT_TEAM_ARCHITECTURE.md) | Roles, delegation, work ownership, communication and dynamic scheduling. |
-| [Cost-aware model routing](docs/COST_AWARE_MODEL_ROUTING.md) | Haiku-first routing, Sonnet review, escalation and subscription-aware efficiency. |
-| [Claude Code capability and efficiency audit](docs/CLAUDE_CODE_CAPABILITY_AND_EFFICIENCY_AUDIT.md) | Official-docs review: native supervisor, goals, workflows, economy profile and prioritized implementation backlog. |
-| [Development and merge workflow](docs/DEVELOPMENT_AND_MERGE_WORKFLOW.md) | Issue-to-PR state machine, quality gates, merge policy and GitHub reconciliation. |
-| [AWS setup and continuous operation](docs/AWS_SETUP_AND_CONTINUOUS_OPERATION.md) | Interactive startup, persistent supervisor design, recovery and operational safeguards. |
-
-## Quick start: use with any existing application
-
-Keep the pipeline checkout outside application repositories so that one copy can be reused. Example layout: `~/projects/aws-dev-pipeline` alongside `~/projects/my-app`. The target application's own CLAUDE.md, code, GitHub issues, epics and policies remain authoritative.
-
-### Install or update the shared pipeline
+Keep one shared pipeline checkout alongside your application repositories. Clone it once using authorized GitHub credentials:
 
 ```bash
 mkdir -p ~/projects
 git clone https://github.com/MSKazemi/aws-dev-pipeline.git ~/projects/aws-dev-pipeline
-# If already cloned, update instead:
+```
+
+If already cloned, update it:
+
+```bash
 git -C ~/projects/aws-dev-pipeline pull --ff-only origin main
 ```
 
-### Launch the Brain from an application
-
-The example below enables full teams. For a proposed lower-usage subagent-first profile and its isolation caveats, see the [capability and efficiency audit](docs/CLAUDE_CODE_CAPABILITY_AND_EFFICIENCY_AUDIT.md#5-proposed-economy-launch-profile). The economy profile is not yet benchmarked or installed.
+From the **target application's root**, verify access:
 
 ```bash
 cd ~/projects/my-app
@@ -36,47 +25,61 @@ claude --version
 gh auth status
 git remote -v
 git status --short
-export CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1
+```
+
+Start the Brain:
+
+```bash
+CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=0 \
+CLAUDE_CODE_DISABLE_ADVISOR_TOOL=1 \
 claude --model sonnet "$(cat "$HOME/projects/aws-dev-pipeline/AUTONOMOUS_DEVELOPMENT_MASTER_PROMPT.md")"
 ```
 
-Run the launch command from the intended application's checkout, not from the pipeline checkout. Review the initial workspace trust and scoped permissions as appropriate; verify that GitHub credentials can access the target repository and, if needed, its existing Projects V2 board. Do not copy tokens into prompts. The Brain is instructed to discover the actual target checkout, reconcile existing work, start the team and execute ready tasks. The interactive CLI initial-prompt syntax avoids manually pasting the master prompt. Do not use `-p` for interactive agent teams.
+The Brain reads the target's policies and backlog, uses Haiku for straightforward tasks, escalates complex work to Sonnet, and verifies changes before policy-compliant merges into main. Start with one implementation worker; allow two independent workers after a successful end-to-end cycle. If a separate worker is unnecessary, do not spawn one. Existing repository-required reviews, tests and permission boundaries remain mandatory. Check effective settings if experimental teams or advisors are enabled by other configuration.
 
-### Optional: one-command launcher for Bash or Zsh
+Optional: run inside `tmux new -s app-dev` on an existing AWS VM. Detach with Ctrl+B then D, reconnect with `tmux attach -t app-dev`. A tmux session survives SSH disconnection while the VM/processes remain alive; it is not automatic crash recovery.
 
-Add this function to your shell configuration (for example `~/.bashrc` or `~/.zshrc`):
+### Optional shell shortcut
+
+Add to your Bash or Zsh configuration:
 
 ```bash
 appdev() {
   local root prompt
   root="$(git rev-parse --show-toplevel)" || return 1
   prompt="$HOME/projects/aws-dev-pipeline/AUTONOMOUS_DEVELOPMENT_MASTER_PROMPT.md"
-  if [ ! -s "$prompt" ]; then
-    printf '%s\n' "Master prompt missing: $prompt" >&2
-    return 1
-  fi
+  [ -s "$prompt" ] || { printf '%s\n' "Missing prompt: $prompt" >&2; return 1; }
   (
     cd "$root" || exit 1
-    export CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1
+    CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=0 \
+    CLAUDE_CODE_DISABLE_ADVISOR_TOOL=1 \
     claude --model sonnet "$(cat "$prompt")"
   )
 }
 ```
 
-After reloading your shell configuration, run `appdev` from the intended application checkout. This helper is a documented shell example, not an installed or tested service.
+Reload the shell configuration, then run `appdev` inside the intended app checkout. If you installed the earlier team-enabled shortcut, replace it with this version. No existing local shell configuration is modified by this repository update.
 
-### Run on an AWS VM
+## Working-first acceptance
 
-If tmux is installed, use `tmux new -s app-dev` before launching the team. Detach with Ctrl+B then D, and reconnect with `tmux attach -t app-dev`. This preserves a terminal session during SSH disconnects while the VM and processes remain alive. It does not restart crashed processes or guarantee resumption of agent teams. Do not start a second Brain against the same target without reconciling active workers, worktrees and PRs.
+Before adding more automation, demonstrate one real issue -> implementation -> tests -> independent review -> eligible PR merge -> verified main cycle. Then run a second issue without routine human direction. Check actual model routing, permissions, test/merge evidence and resource usage. If failures occur, fix that concrete problem instead of adding infrastructure preemptively. Mandatory approvals and missing permissions may still block individual tasks.
 
-For the initial configuration, keep the Brain on Sonnet and start up to two Haiku developers for low-risk tasks, one Haiku QA worker and one Sonnet reviewer as needed. Use Sonnet for complex development and design. Prefer short-lived subagents to full teams when tasks are self-contained; execute deterministic operations directly. See [cost-aware model routing](docs/COST_AWARE_MODEL_ROUTING.md). No routine human confirmations are needed within authorized scope, but required repository checks and approvals are not bypassed. Use scoped permissions, not unrestricted permission bypass; interactive permission prompts may still occur. Monitor the first run, verify the agents and test/merge gates, and use a disposable authorized target for recovery experiments. See [AWS setup and continuous operation](docs/AWS_SETUP_AND_CONTINUOUS_OPERATION.md) for the proposed persistent supervisor.
+## Documentation
 
-Official Claude Code references: [CLI reference](https://code.claude.com/docs/en/cli-reference), [Agent teams](https://code.claude.com/docs/en/agent-teams), [Permissions](https://code.claude.com/docs/en/permissions).
+The [master prompt](AUTONOMOUS_DEVELOPMENT_MASTER_PROMPT.md) is the default operating specification. The following references are optional; they do not have to be installed or implemented to start.
 
-## Current implementation status
+| File | Purpose |
+| --- | --- |
+| [Agent team architecture](docs/AGENT_TEAM_ARCHITECTURE.md) | Extended roles and optional parallel team architecture. |
+| [Development and merge workflow](docs/DEVELOPMENT_AND_MERGE_WORKFLOW.md) | Testing, review and integration quality gates. |
+| [Cost-aware model routing](docs/COST_AWARE_MODEL_ROUTING.md) | Detailed model choices and optional advisor experiments. |
+| [AWS setup and continuous operation](docs/AWS_SETUP_AND_CONTINUOUS_OPERATION.md) | Future persistent supervisor and recovery research. |
+| [Claude Code capability and efficiency audit](docs/CLAUDE_CODE_CAPABILITY_AND_EFFICIENCY_AUDIT.md) | Advanced native capabilities, benchmarks and potential future work. |
 
-This repository contains the operating prompt and design documentation. It does **not** yet contain a running supervisor, worker runtime, database implementation or deployed AWS infrastructure. A prompt does not guarantee uninterrupted execution. The next engineering milestone is a persistent supervisor with recoverable task state and validated merge gates.
+Defer custom SQLite scheduling, daemon integration, plugins, hooks, dynamic workflows, cloud automation and advisors until real usage demonstrates the need. Full agent teams are optional, not the normal launch path.
 
-The master prompt is authoritative for agent behavior; the guides explain its implementation. Keep them consistent. All changes to this prompt repository are made on `main`; no new branches were created for this documentation.
+## Status
 
-Last repository audit: 2026-11-28 (Europe/Rome). Prior to this documentation update, the root contained only the original prompt, no issues or PRs were returned, no workflow directory was found, and main was reported unprotected with no repository rulesets. Milestone and Projects V2 inventory were not verified.
+Documentation and prompt only. The launcher and agent behavior have not been tested on the owner's AWS VM. Continuous operation depends on the session, subscription quota, authentication and target permissions. No new infrastructure, installed service, billing or branch protections have been changed. Keep changes to this shared repository on main. The advanced research is preserved for future use, but the simple master prompt takes precedence for initial development.
+
+Official references: [Claude Code CLI](https://code.claude.com/docs/en/cli-reference), [subagents](https://code.claude.com/docs/en/sub-agents), [environment variables](https://code.claude.com/docs/en/env-vars), [permissions](https://code.claude.com/docs/en/permissions).

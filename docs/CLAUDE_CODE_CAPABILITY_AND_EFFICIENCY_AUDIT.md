@@ -1,5 +1,7 @@
 # Claude Code capability and efficiency audit
 
+> Optional reference: this guide describes extended designs or experiments, not required setup. The current [master prompt](../AUTONOMOUS_DEVELOPMENT_MASTER_PROMPT.md) takes precedence. Start with one Sonnet session and focused on-demand workers; defer additional infrastructure and experimental features until needed.
+
 Date: 2026-11-28 (Europe/Rome). Scope: MSKazemi/aws-dev-pipeline, main, observed pre-audit commit `ccff7dced9a967f2386d965e9e40b68da71cad48`. Reviewed the official Claude Code documentation index, relevant CLI, orchestration, context, automation, configuration, security, usage and integration references, plus Anthropic's platform cost/intelligence guide. This is a targeted technical review of the documentation catalog, not a claim that every unrelated documentation page was exhaustively read. The installed client, account entitlements, AWS VM, actual costs and runtime behavior have not been tested.
 
 ## Executive decision (proposed)
