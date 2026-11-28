@@ -48,6 +48,25 @@ From another terminal in the same application checkout or one of its linked work
 ~/projects/aws-dev-pipeline/bin/appdev stop
 ```
 
+### Monitor activity
+
+The default terminal display is now a concise timestamped activity feed. From another terminal in the same application checkout:
+
+```bash
+../aws-dev-pipeline/bin/appdev status
+../aws-dev-pipeline/bin/appdev status --github
+../aws-dev-pipeline/bin/appdev logs
+../aws-dev-pipeline/bin/appdev logs --follow
+# Sensitive raw diagnostic output, only when needed:
+../aws-dev-pipeline/bin/appdev logs --raw
+```
+
+The example relative path assumes sibling checkouts; otherwise use the installed absolute path. Status shows the lock, configured slots, observed model and task events, recent activity and local worktrees. It distinguishes requested models from observed child models. Reported task states are not proof of worker health, acceptance or merges. Some CLI versions or mechanisms may omit task/model events. An old run started before this upgrade has no new telemetry: status still works, including the optional repository-wide GitHub snapshot, and logs reports their absence. Do not start a second controller or restart an active run solely to get the new display.
+
+The optional GitHub snapshot uses bounded, read-only CLI queries for up to 20 open PRs and 10 latest workflow runs; it is repository-wide, not attributable to this agent run, and is not a quality gate. Default status makes no network or model calls. The log viewer releases control locks before following output; Ctrl+C in the separate viewer stops only that viewer. It follows the selected run, not future runs.
+
+Each newly launched run stores `activity.log` (bounded readable lines), `events.jsonl` (raw stdout event stream) and an atomically replaced `progress.json` in the private per-run Git metadata directory. Claude stderr remains on the terminal. Logs may contain sensitive data even when the display omits full tool inputs/results; do not commit, upload or share them without review. Retention is manual; raw log files grow with usage. Claude's exit code is recorded separately from monitor failure, and neither proves verified engineering completion. The monitor observes events only and adds no LLM calls or merge authority.
+
 Stop is a graceful drain request: it writes a per-run marker, does not kill anything, and instructs the Brain to stop claiming new issues while finishing or safely checkpointing already assigned tasks. Follow status and the final transcript. A launcher exit is not proof that all merges passed. Starting again creates a fresh run and reconciles existing work; inspect orphaned workers/PRs before restarting after a crash. Do not run another controller against the same target from another clone/host. The local lock covers only one Git common directory and its linked worktrees. It cannot provide distributed exclusion or detect every orphan after forced termination.
 
 If an earlier appdev shell function was installed, remove it or use the absolute path above. Optional shell alias:
@@ -56,7 +75,7 @@ alias appdev="$HOME/projects/aws-dev-pipeline/bin/appdev"
 # Then: appdev start 3; appdev status; appdev stop
 ```
 
-The launcher runs Claude in print mode with /goal and streaming JSON output; retain the session/transcript in accordance with confidentiality requirements. It explicitly disables experimental teams, forks, nested agents and advisor via environment flags, sets Haiku as the non-forced default subagent model, and sets the native Agent-tool cap to developer slots + 2. The cap is not a universal process limit. Verify effective settings, real model selection and actual limits. Use normal scoped CLI tools and native parallel subagents, not a permanent team for every role. Three slots is a proposed starting limit; reduce it on constrained hosts and increase only after measurement (the launcher accepts 1-6). Full experimental team mode is an optional separate workflow, not required by this launcher.
+The launcher runs Claude in print mode with /goal and streaming JSON output, rendered by a standard-library monitor into readable activity; raw events are retained privately as described above. It explicitly disables experimental teams, forks, nested agents and advisor via environment flags, sets Haiku as the non-forced default subagent model, and sets the native Agent-tool cap to developer slots + 2. The cap is not a universal process limit. Verify effective settings, real model selection and actual limits. Use normal scoped CLI tools and native parallel subagents, not a permanent team for every role. Three slots is a proposed starting limit; reduce it on constrained hosts and increase only after measurement (the launcher accepts 1-6). Full experimental team mode is an optional separate workflow, not required by this launcher.
 
 ## What happens
 
@@ -75,7 +94,8 @@ RUNNING -> DRAIN_REQUESTED -> finish or checkpoint in-flight work -> verify elig
 | File | Purpose |
 | --- | --- |
 | [AUTONOMOUS_DEVELOPMENT_MASTER_PROMPT.md](AUTONOMOUS_DEVELOPMENT_MASTER_PROMPT.md) | Canonical enterprise operating instructions |
-| [bin/appdev](bin/appdev) | Read-only check/start/status/graceful-stop launcher |
+| [bin/appdev](bin/appdev) | Read-only check/start/status/logs/graceful-stop launcher |
+| [bin/appdev_monitor.py](bin/appdev_monitor.py) | Local event rendering and best-effort progress snapshot |
 | [tests/test_appdev.sh](tests/test_appdev.sh) | Offline launcher smoke tests |
 | [FINAL_READINESS_REVIEW.md](docs/FINAL_READINESS_REVIEW.md) | Tested readiness, known limitations and first live pilot |
 | [ENTERPRISE_STAGED_TESTING.md](docs/ENTERPRISE_STAGED_TESTING.md) | Test tiers, CI sharding, risk gates and measurement |

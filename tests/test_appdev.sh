@@ -25,11 +25,12 @@ printf '%s\n' "$@" > "$APPDEV_DRAIN_FILE.args"
 [[ "$CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS" == "$((APPDEV_MAX_DEVELOPERS+2))" ]]
 [[ "$CLAUDE_CODE_SUBAGENT_MODEL" == haiku && "$CLAUDE_CODE_SUBAGENT_MODEL_FORCE" == 0 ]]
 printf '%s\n' "$APPDEV_MAX_DEVELOPERS" > "$APPDEV_DRAIN_FILE.slots"
+printf '%s\n' '{"type":"system","subtype":"init","model":"claude-sonnet-test"}' '{"type":"assistant","message":{"model":"claude-sonnet-test","content":[{"type":"tool_use","name":"Agent","input":{"description":"Implement issue 1","model":"haiku","prompt":"SECRET_PROMPT"}}]}}' '{"type":"system","subtype":"task_started","task_id":"worker1","task_type":"local_agent","description":"Implement issue 1"}' '{"type":"assistant","parent_tool_use_id":"agent1","message":{"model":"claude-haiku-test","content":[{"type":"tool_use","name":"Bash","input":{"description":"Run targeted tests","command":"SECRET_COMMAND"}}]}}' '{"type":"user","message":{"content":[{"type":"tool_result","content":"SECRET_RESULT"}]}}'
 : > "$APPDEV_DRAIN_FILE.ready"
 for ((i=0;i<200;i++)); do
   if [[ -f "$APPDEV_DRAIN_FILE" ]]; then
     sleep 0.4
-    printf 'fake worker completed drain\n'
+    printf '%s\n' '{"type":"system","subtype":"task_notification","task_id":"worker1","status":"completed"}' '{"type":"result","subtype":"success","result":"fake worker completed drain"}'
     exit "${FAKE_EXIT:-0}"
   fi
   sleep 0.05
@@ -43,6 +44,8 @@ case "$1 $2" in
   'auth status') [[ ${FAKE_GH_AUTH_FAIL:-0} == 0 ]] ;;
   'repo view') [[ ${FAKE_REPO_FAIL:-0} == 0 ]] || exit 1
     printf '%s\t%s\t%s\n' "${FAKE_REPO:-example/test-app}" "${FAKE_BRANCH:-main}" "${FAKE_PERMISSION:-WRITE}" ;;
+  'pr list') printf 'PR #123 OPEN\n' ;;
+  'run list') printf 'CI #456 pending\n' ;;
   *) exit 99 ;;
 esac
 FAKE
@@ -108,6 +111,19 @@ grep -Fxq -- 'dontAsk' "$run1/drain.request.args"
 grep -Fxq -- '--append-subagent-system-prompt' "$run1/drain.request.args"
 grep -Fq -- '/goal Execute the existing eligible' "$run1/drain.request.args"
 [[ $(bash "$appdev" status) == RUNNING* ]]
+for ((i=0;i<200;i++)); do
+  if [[ -f "$run1/progress.json" ]] && grep -q 'claude-haiku-test' "$run1/progress.json"; then break; fi
+  sleep 0.05
+done
+snapshot=$(bash "$appdev" status --github)
+[[ $snapshot == *'Brain model (reported): claude-sonnet-test'* && $snapshot == *'Worker models observed: claude-haiku-test'* ]]
+[[ $snapshot == *'Reported non-terminal tasks: 1'* && $snapshot == *'PR #123 OPEN'* && $snapshot == *'CI #456 pending'* ]]
+[[ $(bash "$appdev" logs) == *'[AGENT REQUEST] Implement issue 1; requested model: haiku'* ]]
+[[ $(bash "$appdev" logs --raw) == *'SECRET_PROMPT'* ]]
+if grep -q 'SECRET_' "$run1/activity.log"; then echo 'raw payload leaked into activity log' >&2; exit 1; fi
+[[ $(stat -c %a "$run1/events.jsonl") == 600 ]]
+[[ $(stat -c %a "$run1/progress.json") == 600 ]]
+printf 'PASS readable logs, observed worker status, private raw stream and optional GitHub snapshot\n'
 expect_fail bash "$appdev" start 2
 (cd "$work/linked"; expect_fail bash "$appdev" start 1)
 printf 'PASS launch contract and shared worktree lock\n'
@@ -116,8 +132,9 @@ printf 'PASS launch contract and shared worktree lock\n'
 [[ $(bash "$appdev" status) == DRAIN_REQUESTED* ]]
 bash "$appdev" stop >/dev/null
 wait "$pid"; pid=''
-[[ $(cat "$run1/exit-code") == 0 ]]
-[[ $(bash "$appdev" status) == NOT_RUNNING* ]]
+[[ $(cat "$run1/exit-code") == 0 && $(cat "$run1/monitor-exit-code") == 0 ]]
+[[ $(bash "$appdev" status) == NOT_RUNNING*'Reported non-terminal tasks: 0'* ]]
+[[ $(bash "$appdev" logs) == *'fake worker completed drain'* ]]
 printf 'PASS cooperative stop and exit recording\n'
 FAKE_EXIT=17 bash "$appdev" start 1 > "$work/second.log" 2>&1 & pid=$!
 for ((i=0;i<200;i++)); do
@@ -128,9 +145,36 @@ run2=$(wait_ready)
 [[ $run1 != "$run2" && ! -f "$run2/drain.request" ]]
 bash "$appdev" drain >/dev/null
 rc=0; wait "$pid" || rc=$?; pid=''
-[[ $rc == 17 && $(cat "$run2/exit-code") == 17 ]]
+[[ $rc == 17 && $(cat "$run2/exit-code") == 17 && $(cat "$run2/monitor-exit-code") == 0 ]]
 printf 'PASS new run isolation and failure propagation\n'
 git remote set-url origin git@github.com:MSKazemi/aws-dev-pipeline.git
 git remote set-url --push origin git@github.com:MSKazemi/aws-dev-pipeline.git
 expect_fail bash "$appdev" start
 printf 'PASS pipeline self-target guard\n'
+# Simulate a pre-monitor run record: status/stop remain compatible.
+mv "$run2/progress.json" "$run2/progress.saved"
+mv "$run2/activity.log" "$run2/activity.saved"
+[[ $(bash "$appdev" status) == NOT_RUNNING*'Telemetry: unavailable'* ]]
+[[ $(bash "$appdev" logs) == 'No log yet'* ]]
+printf 'PASS backward-compatible status and missing-log handling\n'
+monitor="$base/bin/appdev_monitor.py"
+mkdir "$work/events"
+cat <<'EVENTS' | python3 "$monitor" stream "$work/events" > "$work/rendered"
+{"type":"system","subtype":"task_started","task_id":"x","run_id":"01","task_type":"local_agent","description":"Old task"}
+{"type":"system","subtype":"task_notification","task_id":"x","run_id":"01","status":"completed"}
+{"type":"system","subtype":"task_started","task_id":"x","run_id":"02","task_type":"local_agent","description":"Resumed task"}
+{"type":"system","subtype":"task_notification","task_id":"x","run_id":"01","status":"failed"}
+{"type":"system","subtype":"task_progress","task_id":"x","run_id":"02","description":"Resumed task","last_tool_name":"Read"}
+{"type":"system","subtype":"task_started","task_id":"ambient","ambient":true,"description":"Hidden watcher"}
+{"type":"future_event","content":"RAW_ONLY"}
+not JSON
+{"type":"user","message":{"content":[{"type":"tool_result","is_error":true,"content":"RAW_ONLY"}]}}
+EVENTS
+snapshot=$(python3 "$monitor" summary "$work/events")
+[[ $snapshot == *'Reported non-terminal tasks: 1'* && $snapshot == *'Resumed task [Read]'* && $snapshot == *'Tool errors: 1'* && $snapshot == *'Unparsed stream lines: 1'* ]]
+if grep -q 'RAW_ONLY\|Hidden watcher' "$work/rendered"; then echo 'unexpected raw payload or ambient task' >&2; exit 1; fi
+mkdir "$work/broken-log" "$work/broken-log/events.jsonl"
+rc=0
+printf '%s\n' '{"type":"result","subtype":"success"}' | python3 "$monitor" stream "$work/broken-log" >/dev/null 2>&1 || rc=$?
+[[ $rc == 1 && -f "$work/broken-log/progress.json" ]]
+printf 'PASS malformed/unknown events, resumed task ordering and log failure reporting\n'

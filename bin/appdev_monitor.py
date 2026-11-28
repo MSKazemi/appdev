@@ -1,0 +1,209 @@
+#!/usr/bin/env python3
+"""Best-effort local observation of Claude Code stream-json; never a quality gate."""
+import datetime as dt
+import json
+from pathlib import Path
+import sys
+import time
+
+
+TERMINAL = {"completed", "failed", "stopped", "killed"}
+
+
+def clean(value, limit=240):
+    if not isinstance(value, str):
+        return ""
+    return " ".join("".join(c if c.isprintable() else " " for c in value[:limit * 4]).split())[:limit]
+
+
+def obj(value):
+    return value if isinstance(value, dict) else {}
+
+
+def blocks(value):
+    return value if isinstance(value, list) else []
+
+
+def timestamp():
+    return dt.datetime.now().astimezone().strftime("%H:%M:%S")
+
+
+class Observer:
+    def __init__(self):
+        self.data = {"events": 0, "tool_calls": 0, "agent_requests": 0,
+                     "tool_errors": 0, "unparsed": 0, "brain_model": "unknown",
+                     "child_models": [], "tasks": {}, "last_activity": None,
+                     "last_action": "Waiting for first event", "result": "not reported"}
+
+    def consume(self, event):
+        d = self.data
+        d["events"] += 1
+        d["last_activity"] = time.time()
+        lines = []
+        kind = event.get("type")
+        subtype = event.get("subtype")
+        if kind == "system" and subtype == "init":
+            model = clean(event.get("model"), 80)
+            if model:
+                d["brain_model"] = model
+            lines.append(("BRAIN", "Session initialized; model: " + d["brain_model"]))
+        elif kind == "assistant":
+            msg = obj(event.get("message"))
+            child = bool(event.get("parent_tool_use_id"))
+            role = "WORKER" if child else "BRAIN"
+            model = clean(msg.get("model"), 80)
+            if model and child and model not in d["child_models"]:
+                d["child_models"].append(model)
+            elif model and not child:
+                d["brain_model"] = model
+            for block in blocks(msg.get("content")):
+                block = obj(block)
+                if block.get("type") == "text":
+                    message = clean(block.get("text"), 600)
+                    if message:
+                        lines.append((role, message))
+                elif block.get("type") == "tool_use":
+                    d["tool_calls"] += 1
+                    name = clean(block.get("name"), 80) or "unknown tool"
+                    args = obj(block.get("input"))
+                    desc = clean(args.get("description"), 180)
+                    if name in ("Agent", "Task"):
+                        d["agent_requests"] += 1
+                        requested = clean(args.get("model"), 80) or "default/unspecified"
+                        lines.append(("AGENT REQUEST", f"{desc or name}; requested model: {requested}"))
+                    else:
+                        lines.append((role, f"{name}: {desc}" if desc else name))
+        elif kind == "user":
+            for block in blocks(obj(event.get("message")).get("content")):
+                if obj(block).get("type") == "tool_result" and obj(block).get("is_error") is True:
+                    d["tool_errors"] += 1
+                    lines.append(("TOOL ERROR", "Tool returned an error; see private raw log if needed"))
+        elif kind == "system" and subtype in ("task_started", "task_progress", "task_updated", "task_notification"):
+            task_id = event.get("task_id")
+            if not isinstance(task_id, str) or not task_id or event.get("ambient") is True:
+                return lines
+            old = d["tasks"].get(task_id, {})
+            run_id = clean(event.get("run_id"), 120)
+            prior = old.get("run_id", "")
+            if prior and run_id and run_id < prior:
+                return lines  # late event from a superseded run
+            task = dict(old) if not run_id or run_id == prior or not prior else {}
+            task["run_id"] = run_id or prior
+            patch = obj(event.get("patch"))
+            task["kind"] = clean(event.get("task_type"), 80) or task.get("kind", "unknown")
+            if event.get("subagent_type") and task["kind"] == "unknown":
+                task["kind"] = "local_agent"
+            task["description"] = clean(event.get("description") or patch.get("description"), 160) or task.get("description", "task")
+            state = clean(event.get("status") or patch.get("status"), 40)
+            if subtype == "task_started":
+                state = "running"
+            elif subtype == "task_progress" and task.get("status") not in TERMINAL:
+                state = "running"
+            task["status"] = state or task.get("status", "unknown")
+            task["last_tool"] = clean(event.get("last_tool_name"), 80) or task.get("last_tool", "")
+            task["updated"] = time.time()
+            d["tasks"][task_id] = task
+            # Bound retained terminal history, never discard active reported tasks.
+            ended = sorted((k for k, v in d["tasks"].items() if v["status"] in TERMINAL), key=lambda k: d["tasks"][k]["updated"])
+            for key in ended[:-20]:
+                del d["tasks"][key]
+            lines.append(("TASK", f'{task["status"]}: {task["description"]} ({task["kind"]})' + (f'; last tool: {task["last_tool"]}' if task["last_tool"] else "")))
+        elif kind == "result":
+            d["result"] = clean(subtype, 80) or "reported"
+            if event.get("is_error") is True:
+                d["result"] += " (error reported)"
+            lines.append(("RESULT", d["result"] + "; not merge verification"))
+            message = clean(event.get("result"), 1200)
+            if message:
+                lines.append(("RESULT", message))
+        return lines
+
+
+def stream(run):
+    observer = Observer()
+    # The launcher supplies a private per-run directory (umask 077).
+    failed = False
+    output = True
+    raw = human = None
+    try:
+        raw = (run / "events.jsonl").open("ab", buffering=0)
+        human = (run / "activity.log").open("a", encoding="utf-8", buffering=1)
+    except OSError:
+        failed = True
+        print("appdev: cannot open monitor logs; continuing to consume events", file=sys.stderr, flush=True)
+    for line in sys.stdin.buffer:
+        if raw is not None:
+            try:
+                raw.write(line)
+            except OSError:
+                failed = True
+                raw.close()
+                raw = None
+        try:
+            event = json.loads(line)
+            if not isinstance(event, dict):
+                raise ValueError("not an object")
+        except (ValueError, UnicodeError):
+            observer.data["unparsed"] += 1
+            lines = [("STREAM", "Non-JSON line received; see private raw log")]
+        else:
+            lines = observer.consume(event)
+        for role, message in lines:
+            observer.data["last_action"] = f"{role}: {message}"
+            rendered = f"[{timestamp()}] [{role}] {message}"
+            if human is not None:
+                try:
+                    human.write(rendered + "\n")
+                except OSError:
+                    failed = True
+                    human.close()
+                    human = None
+            if output:
+                try:
+                    print(rendered, flush=True)
+                except (BrokenPipeError, OSError):
+                    output = False  # keep draining Claude even if display disconnects
+        try:
+            tmp = run / "progress.tmp"
+            tmp.write_text(json.dumps(observer.data), encoding="utf-8")
+            tmp.replace(run / "progress.json")
+        except OSError:
+            failed = True
+    for handle in (raw, human):
+        if handle is not None:
+            handle.close()
+    if not output:
+        # Avoid a second broken-pipe exception during interpreter shutdown.
+        sys.stdout = open("/dev/null", "w")
+    if failed:
+        print("appdev: monitor could not retain all telemetry", file=sys.stderr)
+    return int(failed)
+
+
+def summary(run):
+    try:
+        d = json.loads((run / "progress.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        print("Telemetry: unavailable (older launcher, no events yet, or monitor unavailable)")
+        return 0
+    print("Brain model (reported): " + d["brain_model"])
+    print("Worker models observed: " + (", ".join(d["child_models"]) or "not reported"))
+    print(f'Events: {d["events"]} | Tool calls: {d["tool_calls"]} | Agent requests: {d["agent_requests"]} | Tool errors: {d["tool_errors"]}')
+    if d["last_activity"] is not None:
+        print(f'Last event: {max(0, int(time.time() - d["last_activity"]))}s ago (silence is not proof of a stall)')
+    print("Last activity: " + clean(d["last_action"], 280))
+    active = [v for v in d["tasks"].values() if v["status"] not in TERMINAL]
+    ended = [v for v in d["tasks"].values() if v["status"] in TERMINAL]
+    print(f"Reported non-terminal tasks: {len(active)} | Recent terminal tasks retained: {len(ended)} (not a process count)")
+    for task in sorted(active + sorted(ended, key=lambda x: x["updated"], reverse=True)[:3], key=lambda x: x["status"] in TERMINAL)[:12]:
+        print(f'  {task["status"]:10} {task["kind"]}: {task["description"]}' + (f' [{task["last_tool"]}]' if task["last_tool"] else ""))
+    print("Last result: " + d["result"])
+    if d["unparsed"]:
+        print(f'Unparsed stream lines: {d["unparsed"]}')
+    return 0
+
+
+if __name__ == "__main__":
+    if len(sys.argv) != 3 or sys.argv[1] not in ("stream", "summary"):
+        sys.exit("usage: appdev_monitor.py stream|summary RUN_DIRECTORY")
+    sys.exit((stream if sys.argv[1] == "stream" else summary)(Path(sys.argv[2])))

@@ -4,12 +4,19 @@ set -euo pipefail
 umask 077
 
 die() { printf 'appdev: %s\n' "$*" >&2; exit 1; }
-usage() { printf 'Usage: appdev check | start [1-6] | status | stop\nStop requests a graceful drain; it does not kill processes.\n'; }
+usage() { printf 'Usage: appdev check | start [1-6] | status [--github] | logs [--follow] [--raw] | stop\nStop requests a graceful drain; it does not kill processes.\n'; }
 mode=${1:-help}
 case "$mode" in
   help|-h|--help) usage; exit 0 ;;
   start) [[ $# -le 2 && ${2:-3} =~ ^[1-6]$ ]] || die 'start accepts 1-6 development slots' ;;
-  check|status|stop|drain) [[ $# -eq 1 ]] || die 'unexpected arguments' ;;
+  check|stop|drain) [[ $# -eq 1 ]] || die 'unexpected arguments' ;;
+  status) [[ $# -eq 1 || ( $# -eq 2 && $2 == --github ) ]] || die 'status accepts only --github' ;;
+  logs)
+    follow=0; raw=0
+    for flag in "${@:2}"; do
+      case "$flag" in --follow) follow=1 ;; --raw) raw=1 ;; *) die 'logs accepts --follow and --raw' ;; esac
+    done
+    ;;
   *) usage >&2; exit 1 ;;
 esac
 command -v git >/dev/null || die 'git is required'
@@ -68,6 +75,8 @@ if [[ $mode == check || $mode == start ]]; then
   preflight
   [[ $mode != check ]] || exit 0
 fi
+script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
+monitor="$script_dir/appdev_monitor.py"
 state="$common/appdev"
 mkdir -p -- "$state"
 # Serialize start/stop transitions; the run lock remains held during Claude.
@@ -91,13 +100,52 @@ case "$mode" in
     else
       printf 'RUNNING (launcher lock held)\n'
     fi
+    # Release locks before telemetry and optional network reads.
+    exec 9>&- 8>&-
     if [[ -n "$run" ]]; then
       printf 'Run: %s\n' "$run"
+      if [[ -f "$run/slots" ]]; then printf 'Developer slots: '; cat "$run/slots"; fi
       if [[ -f "$run/exit-code" ]]; then
         printf 'Claude exit code: '; cat "$run/exit-code"
       fi
+      if [[ -f "$run/monitor-exit-code" ]]; then
+        printf 'Monitor exit code: '; cat "$run/monitor-exit-code"
+      fi
+      if command -v python3 >/dev/null && [[ -f "$monitor" ]]; then
+        python3 "$monitor" summary "$run" || printf 'Telemetry summary unavailable.\n'
+      else
+        printf 'Telemetry summary unavailable.\n'
+      fi
     fi
-    printf 'Process status is not proof of completed or merged work.\n'
+    printf '\nLocal worktrees (not a worker count; first 12):\n'
+    git -C "$root" worktree list | sed -n '1,12p'
+    if [[ ${2:-} == --github ]]; then
+      if command -v gh >/dev/null && command -v timeout >/dev/null && remote=$(git -C "$root" remote get-url --all origin 2>/dev/null) && repo=$(repo_from_remote "$remote"); then
+        printf '\nGitHub open PRs (repository-wide, up to 20):\n'
+        timeout 15s env GH_PROMPT_DISABLED=1 gh pr list --repo "$repo" --state open --limit 20 || printf 'PR snapshot unavailable.\n'
+        printf '\nGitHub latest CI runs (repository-wide, up to 10):\n'
+        timeout 15s env GH_PROMPT_DISABLED=1 gh run list --repo "$repo" --limit 10 || printf 'CI snapshot unavailable.\n'
+      else
+        printf 'GitHub snapshot unavailable: check gh, timeout and origin.\n'
+      fi
+    fi
+    printf 'Process and task reports are not proof of completed or merged work.\n'
+    ;;
+  logs)
+    run=$(current_run) || run=''
+    exec 9>&- 8>&-
+    [[ -n "$run" ]] || die 'no recorded run'
+    logfile="$run/activity.log"
+    if (( raw )); then logfile="$run/events.jsonl"; fi
+    if [[ ! -f "$logfile" ]]; then
+      printf 'No log yet (older launcher, no events, or monitor unavailable).\n'
+      exit 0
+    fi
+    if (( follow )); then
+      tail -n 40 -f -- "$logfile"
+    else
+      tail -n 40 -- "$logfile"
+    fi
     ;;
   stop|drain)
     if flock -n 9; then
@@ -111,10 +159,11 @@ case "$mode" in
   start)
     flock -n 9 || die 'another appdev launcher is active for this local repository'
     slots=${2:-3}
-    script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
     prompt="$script_dir/../AUTONOMOUS_DEVELOPMENT_MASTER_PROMPT.md"
     [[ -s "$prompt" ]] || die "master prompt missing: $prompt"
+    [[ -s "$monitor" ]] || die "monitor missing: $monitor"
     run=$(mktemp -d "$state/run.XXXXXXXX")
+    printf '%s\n' "$slots" > "$run/slots"
     printf '%s\n' "${run##*/}" > "$state/current.tmp.$$"
     mv -f -- "$state/current.tmp.$$" "$state/current"
     export APPDEV_DRAIN_FILE="$run/drain.request"
@@ -132,13 +181,20 @@ case "$mode" in
     export CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS=$((slots + 2))
     export CLAUDE_CODE_SUBAGENT_MODEL=haiku
     export CLAUDE_CODE_SUBAGENT_MODEL_FORCE=0
-    rc=0
+    printf 'Private logs: %s/activity.log and events.jsonl\n' "$run" >&2
+    set +e
     claude -p --model sonnet --permission-mode dontAsk \
       --append-system-prompt-file "$prompt" \
       --append-subagent-system-prompt "Work only on the Brain's assigned task in its verified worktree. Do not claim issues, change project status, merge PRs, deploy, alter policy or spend resources. Report exact scope, SHA, checks, failures and limitations; do not spawn nested agents." \
-      --output-format stream-json --verbose "$goal" || rc=$?
+      --output-format stream-json --verbose "$goal" | python3 "$monitor" stream "$run"
+    codes=("${PIPESTATUS[@]}")
+    set -e
+    rc=${codes[0]}
+    monitor_rc=${codes[1]}
     printf '%s\n' "$rc" > "$run/exit-code"
-    printf 'Claude exited (%s). Reconcile final transcript and GitHub before declaring completion.\n' "$rc" >&2
-    exit "$rc"
+    printf '%s\n' "$monitor_rc" > "$run/monitor-exit-code"
+    printf 'Claude exited (%s); monitor exited (%s). Reconcile final transcript and GitHub before declaring completion.\n' "$rc" "$monitor_rc" >&2
+    if (( rc != 0 )); then exit "$rc"; fi
+    exit "$monitor_rc"
     ;;
 esac
