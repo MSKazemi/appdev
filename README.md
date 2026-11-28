@@ -54,6 +54,10 @@ The launcher runs Claude in print mode with /goal and streaming JSON output; ret
 
 The Brain audits the existing backlog and PRs, sets dependency-aware work packets, assigns isolated implementation tasks, dispatches independent work as capacity becomes free, and integrates only eligible reviewed/tested PRs. Local tests are targeted at development checkpoints; expensive suites run on existing CI. Full regressions run when required, risk warrants, or at appropriate scheduled/release gates. See the [enterprise testing policy](docs/ENTERPRISE_STAGED_TESTING.md).
 
+## GitHub integration
+
+GitHub is the source of truth for existing Projects V2, epics, child issues, dependencies, milestones, PRs and CI. The Brain uses authenticated gh/API calls and discovers real board fields, permissions and branch policies before making changes. No separate GitHub service is required. See the [integration contract and live acceptance checklist](docs/DEVELOPMENT_AND_MERGE_WORKFLOW.md#native-github-integration-contract). Projects write access and real target CI behavior have not yet been validated. The launcher delegates GitHub operations to Claude; it is not an independent enforcement engine.
+
 ## Graceful shutdown
 
 RUNNING -> DRAIN_REQUESTED -> finish or checkpoint in-flight work -> verify eligible merges/main -> terminal report -> stop. No new backlog claims during drain. Blockers, unresolved required approvals, pending checks or resource limits are reported rather than forcing unsafe completion. The native goal evaluator and model cooperation are not hard enforcement of drain semantics; the shell marker/locking is deterministic, and the actual agent's adherence still needs real target testing. The session can pause/exit on limits or errors. Neither tmux nor the launcher guarantees unattended restart or exactly-once work across VM failure.
@@ -67,7 +71,7 @@ RUNNING -> DRAIN_REQUESTED -> finish or checkpoint in-flight work -> verify elig
 | [tests/test_appdev.sh](tests/test_appdev.sh) | Offline launcher smoke tests |
 | [ENTERPRISE_STAGED_TESTING.md](docs/ENTERPRISE_STAGED_TESTING.md) | Test tiers, CI sharding, risk gates and measurement |
 | [Agent team architecture](docs/AGENT_TEAM_ARCHITECTURE.md) | Extended roles and optional team design |
-| [Development and merge workflow](docs/DEVELOPMENT_AND_MERGE_WORKFLOW.md) | Issue/PR quality gates |
+| [Development and merge workflow](docs/DEVELOPMENT_AND_MERGE_WORKFLOW.md) | Issue/PR quality gates and [native GitHub integration contract](docs/DEVELOPMENT_AND_MERGE_WORKFLOW.md#native-github-integration-contract) |
 | [Cost-aware model routing](docs/COST_AWARE_MODEL_ROUTING.md) | Haiku-first routing and advisor research |
 | [AWS setup](docs/AWS_SETUP_AND_CONTINUOUS_OPERATION.md) | Optional future recovery infrastructure |
 | [Claude Code capability audit](docs/CLAUDE_CODE_CAPABILITY_AND_EFFICIENCY_AUDIT.md) | Optional advanced research |
