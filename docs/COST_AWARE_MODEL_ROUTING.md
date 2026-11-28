@@ -51,6 +51,36 @@ tools: Read, Grep, Glob
 
 Provide the issue text and repository context explicitly. For live GitHub data the Brain retrieves it with authorized tools and passes only needed information. Keep read-only triage separate from development, review and merge privileges. Do not globally force Haiku: a force override can ignore explicit model selection. Verify actual model selection (for subagents, /tasks on supported versions) and check account/provider availability. Model aliases resolve according to the installed client/provider and may change. The lead remains Sonnet; routine self-contained work uses focused subagents rather than persistent teammates.
 
+## Optional advisor-assisted execution (research finding, not enabled by default)
+
+Claude Code's experimental server-side advisor can consult another compatible model during a task. It is not a permanent worker, an independent PR reviewer, or a scheduler. The main model executes the task and decides when to seek guidance. The advisor receives the complete task transcript and returns advice; its input is not cached between calls. It can help on lengthy, moderately complex work where a cheap executor benefits from occasional strategic guidance.
+
+Test a worker interactively in an authorized sandbox checkout:
+
+```bash
+claude --version
+claude --model haiku --advisor sonnet
+# Optional only if the owner enabled Opus:
+claude --model haiku --advisor opus
+```
+
+Inside Claude Code, use `/advisor` to inspect available choices, `/advisor sonnet` to select Sonnet, and `/advisor off` to disable the advisor. Interactive selection can persist in user settings (`advisorModel`); the launch flag is session-scoped. The advisor must be compatible with the main model and allowed by account/provider settings. Subagents inherit the configured advisor subject to compatibility. Do not assume that independent team sessions inherit it; verify actual calls. Check the client version, supported provider, feature availability and startup notification. An AWS EC2 host with normal Claude subscription authentication is distinct from Amazon Bedrock, which does not currently support this feature.
+
+### Proposed comparison profiles
+
+| Profile | Executor / advisor | Intended work |
+| --- | --- | --- |
+| Economy | Haiku / off | Small deterministic or routine tasks |
+| Assisted | Haiku / Sonnet | Moderately complex, bounded development |
+| High-risk | Sonnet / off | Complex changes and independent semantic review |
+| Exceptional (explicit opt-in) | Haiku or Sonnet / Opus | Difficult debugging and design |
+
+Start with Economy and compare Assisted on similar work packets. Leave the existing Sonnet Brain, merge gates and independent Sonnet review unchanged. A consultation is guidance, not approval evidence. A failed implementation attempt or high-risk scope still triggers the existing direct Sonnet escalation. Do not enable a stronger advisor everywhere: consultation consumes additional usage, and each call reads the entire transcript. There is no documented hard per-session advisor-call cap in Claude Code; prompt instructions can influence timing but cannot enforce a quota. Keep tasks small, request consultation for significant uncertainty, and avoid it for trivial changes or routine polling. Consultations count toward subscription usage (or bill at advisor rates on API accounts). Never automatically change billing, opt into usage credits or enable Opus/Fable.
+
+Measure equivalent tasks with Haiku alone, Haiku + Sonnet advisor, and Sonnet alone: first-pass acceptance, review defects, rework, elapsed time, verified merges, actual model/consultation events and available usage metrics. Record limitations and do not claim savings without measurements. If the advisor is unavailable, use normal model routing; do not lower required review quality. No advisor runtime has been tested on the owner's AWS VM.
+
+Source checked 2026-11-28: [Claude Code advisor documentation](https://code.claude.com/docs/en/advisor) and [Claude Platform advisor tool](https://platform.claude.com/docs/en/agents-and-tools/tool-use/advisor-tool).
+
 ## Efficiency and recovery
 
 - Use two developers at most initially; only start QA/review workers when work is ready. Increase concurrency based on measured throughput, not idle capacity alone.
