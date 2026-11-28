@@ -81,6 +81,22 @@ Measure equivalent tasks with Haiku alone, Haiku + Sonnet advisor, and Sonnet al
 
 Source checked 2026-11-28: [Claude Code advisor documentation](https://code.claude.com/docs/en/advisor) and [Claude Platform advisor tool](https://platform.claude.com/docs/en/agents-and-tools/tool-use/advisor-tool).
 
+### Evidence review and decision (2026-11-28)
+
+Keep advisor disabled for normal production development until a controlled benchmark demonstrates a benefit. The Sonnet Brain already supplies architecture, planning and exception handling, while independent Sonnet review is mandatory for code. An additional advisor may duplicate those functions.
+
+Anthropic's [cost and intelligence optimization guide](https://platform.claude.com/docs/en/about-claude/models/optimizing-for-cost-and-intelligence) reports that Opus 5.5 with Fable 5.1 on an internal coding benchmark improved the score by 1.7 percentage points (within the edge of measurement noise) at approximately 2.1 times the standalone cost. On GPQA Diamond, Haiku 5.5 and Sonnet 5.5 with Opus 5.5 advisors incurred 12% and 25% additional cost, respectively, without a significant score gain; neither executor consulted the advisor. These are different model pairings and workloads, not measurements of Haiku + Sonnet in this pipeline. The platform advisor documentation also reports a positive result on older Haiku 4.5: consultation-timing guidance increased coding pass rates by roughly 7.5 points relative to default advisor guidance, not relative to Haiku alone. Benefits remain workload-dependent.
+
+Claude Code reprocesses the advisor's entire transcript on each consultation, without advisor-side caching; its executor-side cache remains intact when toggling the advisor. The API separately offers optional advisor-side caching and per-call output limits, which should not be assumed available through the subscription CLI. Adding the tool also increases prompt overhead even when it is unused. Prefer a compact evidence handoff from Haiku to the existing Brain or a dedicated Sonnet worker for difficult decisions, or direct Sonnet execution for complex tasks. Compare lower effort where supported before adding a second model.
+
+To explicitly prevent advisor use, including a persisted user default, launch the normal pipeline with the documented environment switch:
+```bash
+CLAUDE_CODE_DISABLE_ADVISOR_TOOL=1 appdev
+```
+For a shell setup without appdev, set that environment variable on the existing claude invocation instead. The disable switch makes /advisor unavailable in that process. For an isolated trial, start a separate worker without that switch and explicitly configure the supported advisor. Check installed model/version and authentication, and do not assume configuration propagates to separately launched sessions.
+
+Benchmark matched tasks at fixed base commits in disposable worktrees, avoiding duplicate merges: (A) Haiku with direct Sonnet escalation, (B) Haiku + Sonnet advisor with the same escalation, (C) direct Sonnet (include an appropriate lower effort setting if supported). Include easy, moderate and complex tasks and keep independent review, test gates and task scope identical. Record completed verified tasks, attempts, defect/rework severity, wall time, advisor consultations and available usage (including /usage where supported). Compare usage per independently accepted task, not just output-token rates; account for failed attempts and review. Subscription limits are not API dollar charges, and per-task subscription usage may not be isolatable. Do not invent savings or claim optimization if telemetry is missing. Enable the advisor only for task classes with demonstrated repeatable net improvement and unchanged safety/quality gates.
+
 ## Efficiency and recovery
 
 - Use two developers at most initially; only start QA/review workers when work is ready. Increase concurrency based on measured throughput, not idle capacity alone.
