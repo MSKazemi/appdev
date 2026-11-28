@@ -1,6 +1,6 @@
 # AWS Autonomous Development Pipeline
 
-A reusable Brain-led Claude Code engineering workflow for software projects with existing GitHub issues, epics, milestones and PRs. All agents use Sonnet. Main is the permanent integration branch.
+A reusable Brain-led Claude Code engineering workflow for software projects with existing GitHub issues, epics, milestones and PRs. The default model policy is Haiku-first with a Sonnet Brain and independent Sonnet code review; deterministic operations do not require an LLM. Main is the permanent integration branch.
 
 ## Start here
 
@@ -8,6 +8,7 @@ A reusable Brain-led Claude Code engineering workflow for software projects with
 | --- | --- |
 | [AUTONOMOUS_DEVELOPMENT_MASTER_PROMPT.md](AUTONOMOUS_DEVELOPMENT_MASTER_PROMPT.md) | Canonical complete prompt to give Claude Code in the target application repository. |
 | [Agent team architecture](docs/AGENT_TEAM_ARCHITECTURE.md) | Roles, delegation, work ownership, communication and dynamic scheduling. |
+| [Cost-aware model routing](docs/COST_AWARE_MODEL_ROUTING.md) | Haiku-first routing, Sonnet review, escalation and subscription-aware efficiency. |
 | [Development and merge workflow](docs/DEVELOPMENT_AND_MERGE_WORKFLOW.md) | Issue-to-PR state machine, quality gates, merge policy and GitHub reconciliation. |
 | [AWS setup and continuous operation](docs/AWS_SETUP_AND_CONTINUOUS_OPERATION.md) | Interactive startup, persistent supervisor design, recovery and operational safeguards. |
 
@@ -65,7 +66,7 @@ After reloading your shell configuration, run `appdev` from the intended applica
 
 If tmux is installed, use `tmux new -s app-dev` before launching the team. Detach with Ctrl+B then D, and reconnect with `tmux attach -t app-dev`. This preserves a terminal session during SSH disconnects while the VM and processes remain alive. It does not restart crashed processes or guarantee resumption of agent teams. Do not start a second Brain against the same target without reconciling active workers, worktrees and PRs.
 
-For the initial configuration, use two developers, one QA and one reviewer under the Brain. Delegate architecture, integration and project-management roles as workload requires. No routine human confirmations are needed within authorized scope, but required repository checks and approvals are not bypassed. Use scoped permissions, not unrestricted permission bypass; interactive permission prompts may still occur. Monitor the first run, verify the agents and test/merge gates, and use a disposable authorized target for recovery experiments. See [AWS setup and continuous operation](docs/AWS_SETUP_AND_CONTINUOUS_OPERATION.md) for the proposed persistent supervisor.
+For the initial configuration, keep the Brain on Sonnet and start up to two Haiku developers for low-risk tasks, one Haiku QA worker and one Sonnet reviewer as needed. Use Sonnet for complex development and design. Prefer short-lived subagents to full teams when tasks are self-contained; execute deterministic operations directly. See [cost-aware model routing](docs/COST_AWARE_MODEL_ROUTING.md). No routine human confirmations are needed within authorized scope, but required repository checks and approvals are not bypassed. Use scoped permissions, not unrestricted permission bypass; interactive permission prompts may still occur. Monitor the first run, verify the agents and test/merge gates, and use a disposable authorized target for recovery experiments. See [AWS setup and continuous operation](docs/AWS_SETUP_AND_CONTINUOUS_OPERATION.md) for the proposed persistent supervisor.
 
 Official Claude Code references: [CLI reference](https://code.claude.com/docs/en/cli-reference), [Agent teams](https://code.claude.com/docs/en/agent-teams), [Permissions](https://code.claude.com/docs/en/permissions).
 

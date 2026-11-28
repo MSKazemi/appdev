@@ -40,7 +40,7 @@ A completed worker is available for another eligible packet as soon as its hando
 | Post-merge verification | Main smoke/integration checks, verified resulting SHA | Integration / QA |
 | Completion | Linked evidence, project updated, issue closed only when done | Brain / PM |
 
-A missing required check, stale evidence, unresolved blocking finding or required human approval is a blocker for that PR, not the entire team. Never use administrator bypass, weaken checks, fabricate approvals, or force-push. A successful mock is not production evidence. If main regresses, freeze ordinary merges, diagnose, prepare a tested fix or safe revert PR and verify recovery.
+A missing required check, stale evidence, unresolved blocking finding or required human approval is a blocker for that PR, not the entire team. Model choice never changes the gates: a Haiku-written code change still needs independent Sonnet semantic review; test execution and merge checks are deterministic. See [cost-aware model routing](COST_AWARE_MODEL_ROUTING.md). Never use administrator bypass, weaken checks, fabricate approvals, or force-push. A successful mock is not production evidence. If main regresses, freeze ordinary merges, diagnose, prepare a tested fix or safe revert PR and verify recovery.
 
 ## PR evidence template
 

@@ -15,7 +15,7 @@ export CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1
 claude --model sonnet
 ```
 
-Run from the target application's root. Provide the [master prompt](../AUTONOMOUS_DEVELOPMENT_MASTER_PROMPT.md). Verify the selected Sonnet model and actual team creation; agent teams are experimental and availability depends on the installed client and configuration. Configure permissions with scoped allow/deny rules according to the repo and environment; do not globally disable permission safeguards.
+Run from the target application's root. Provide the [master prompt](../AUTONOMOUS_DEVELOPMENT_MASTER_PROMPT.md). Verify the Sonnet Brain, each teammate's requested and actual model, and actual team creation; agent teams are experimental and availability depends on the installed client and configuration. Configure permissions with scoped allow/deny rules according to the repo and environment; do not globally disable permission safeguards.
 
 ## 2. Persistent runtime architecture
 
@@ -23,8 +23,8 @@ Run from the target application's root. Provide the [master prompt](../AUTONOMOU
 | --- | --- |
 | Host | Existing AWS EC2 development VM, non-root service account |
 | Process supervisor | systemd user service with bounded restarts and backoff |
-| Scheduler | One Brain controller per target repository |
-| Execution | Interactive Claude Code teams, or supported headless subagents / managed worker sessions |
+| Scheduler | One Brain controller per target repository; deterministic event loop and leases |
+| Execution | Haiku-first workers, Sonnet Brain/review; interactive teams or supported headless subagents / managed worker sessions |
 | Isolation | Git worktrees and approved short-lived PR branches |
 | State | SQLite with transactional claims and checkpoints |
 | Project integration | GitHub CLI/API and existing Projects V2 fields |
@@ -38,7 +38,7 @@ A prompt alone cannot survive VM restarts, exhausted model quotas, terminal exit
 
 Use a private local state directory, outside tracked source files. Store repo identifier, task ID, issue/PR reference, state, owner, lease, heartbeat, worktree, base/head/merge SHAs, retry count, next eligible time, blocker and evidence references. Do not store credentials. Use transactional claims with one active controller lock per repository.
 
-Initial proposed defaults (tune to observed workload): four teammates plus Brain, at most two new implementation PRs in flight, 60–120 second heartbeat where supported, bounded retry backoff and three attempts before recording a blocker. Respect actual model usage and system limits. Never switch to metered API billing or create additional paid infrastructure without authorization.
+Initial proposed defaults (tune to observed workload): up to four teammates plus Sonnet Brain, with Haiku-first routing and Sonnet code review, at most two new implementation PRs in flight, 60–120 second heartbeat where supported, bounded retry backoff and three attempts before recording a blocker. Respect actual model usage and system limits. Never switch to metered API billing or create additional paid infrastructure without authorization.
 
 On boot: acquire controller lock; inspect unfinished tasks and active workers; fetch GitHub and reconcile branches, PRs and evidence; recover safe expired leases; resume work. On normal operation: prioritize broken main and ready PRs, assign eligible tasks, handle events, persist checkpoints, and idle when nothing is ready. On shutdown: stop claiming work, checkpoint and stop workers safely. Provide a persistent operator stop switch.
 
@@ -46,7 +46,7 @@ On boot: acquire controller lock; inspect unfinished tasks and active workers; f
 
 1. Read-only preflight and target-repository discovery.
 2. Task state machine, SQLite schema, transactional claim/lease and recovery tests.
-3. Sonnet worker adapter, isolated worktrees, role/task handoffs and resource limits.
+3. Mixed-model worker adapter, isolated worktrees, risk-aware routing, role/task handoffs and resource/usage limits.
 4. GitHub reconciliation, independent review and CI evidence capture.
 5. Serialized merge controller with stale-evidence rejection and post-merge validation.
 6. Persistent service, controlled idle, structured logs, recovery drills and documentation.

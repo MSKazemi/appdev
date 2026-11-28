@@ -1,4 +1,4 @@
-# Brain-led Sonnet Agent Team Architecture
+# Brain-led Cost-aware Agent Team Architecture
 
 ## Control and execution planes
 
@@ -25,7 +25,7 @@ flowchart TD
     R -->|Findings| B
 ```
 
-All logical roles use Sonnet. Start with the Brain and four active teammates: DEV-01, DEV-02, QA and REVIEW. The Brain initially performs architecture, integration and project management; split them out if workload and capacity justify it. Do not assume one permanent Claude process per logical role. Keep a single active merge controller.
+Keep the Brain on Sonnet. Start with up to four active teammates as ready work requires: DEV-01/02 (Haiku for low-risk tasks, Sonnet for complex tasks), QA (Haiku for test preparation and diagnosis; deterministic test execution), and REVIEW (Sonnet for independent semantic code review). The Brain initially performs architecture and complex integration; use Haiku for routine triage and status synthesis and deterministic scripts for monitoring and merge gates. Prefer focused subagents when coordination is unnecessary. Keep a single active merge controller. See [cost-aware model routing](COST_AWARE_MODEL_ROUTING.md).
 
 | Role | Owns | Handoff |
 | --- | --- | --- |
