@@ -4,23 +4,70 @@ set -euo pipefail
 umask 077
 
 die() { printf 'appdev: %s\n' "$*" >&2; exit 1; }
-usage() { printf 'Usage: appdev start [1-6] | status | stop\nStop requests a graceful drain; it does not kill processes.\n'; }
+usage() { printf 'Usage: appdev check | start [1-6] | status | stop\nStop requests a graceful drain; it does not kill processes.\n'; }
 mode=${1:-help}
 case "$mode" in
   help|-h|--help) usage; exit 0 ;;
   start) [[ $# -le 2 && ${2:-3} =~ ^[1-6]$ ]] || die 'start accepts 1-6 development slots' ;;
-  status|stop|drain) [[ $# -eq 1 ]] || die 'unexpected arguments' ;;
+  check|status|stop|drain) [[ $# -eq 1 ]] || die 'unexpected arguments' ;;
   *) usage >&2; exit 1 ;;
 esac
 command -v git >/dev/null || die 'git is required'
 command -v flock >/dev/null || die 'flock is required (Linux/util-linux)'
 root=$(git rev-parse --show-toplevel 2>/dev/null) || die 'run inside the intended application checkout'
 common=$(git -C "$root" rev-parse --path-format=absolute --git-common-dir) || die 'cannot find the Git common directory'
-remote=$(git -C "$root" remote get-url origin 2>/dev/null) || die 'target checkout needs an origin remote'
-case "${remote,,}" in
-  *github.com/mskazemi/aws-dev-pipeline|*github.com/mskazemi/aws-dev-pipeline.git|*github.com:mskazemi/aws-dev-pipeline|*github.com:mskazemi/aws-dev-pipeline.git)
-    die 'run from an application repository, not aws-dev-pipeline' ;;
-esac
+# Resolve a standard GitHub.com origin without printing credential-bearing URLs.
+repo_from_remote() {
+  local url=${1%/}
+  url=${url%.git}
+  if [[ $url =~ ^(https://github\.com/|git@github\.com:|ssh://git@github\.com/)([A-Za-z0-9-]+/[A-Za-z0-9_.-]+)$ ]]; then
+    printf '%s\n' "${BASH_REMATCH[2]}"
+  else
+    return 1
+  fi
+}
+preflight() {
+  command -v claude >/dev/null || die 'Claude Code is required'
+  command -v gh >/dev/null || die 'GitHub CLI is required'
+  command -v python3 >/dev/null || die 'Python 3 is required for authentication status parsing'
+  local variable auth version permission repo branch observed fetch_remote push_remote
+  for variable in ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN ANTHROPIC_AWS_API_KEY ANTHROPIC_BASE_URL ANTHROPIC_PROFILE ANTHROPIC_FEDERATION_RULE_ID; do
+    [[ -z ${!variable:-} ]] || die "$variable is set; use the approved subscription authentication path"
+  done
+  for variable in CLAUDE_CODE_USE_BEDROCK CLAUDE_CODE_USE_VERTEX CLAUDE_CODE_USE_FOUNDRY CLAUDE_CODE_USE_ANTHROPIC_AWS CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD; do
+    [[ -z ${!variable:-} || ${!variable} == 0 ]] || die "$variable selects a non-subscription provider"
+  done
+  fetch_remote=$(git -C "$root" remote get-url --all origin 2>/dev/null) || die 'target checkout needs an origin remote'
+  push_remote=$(git -C "$root" remote get-url --push --all origin 2>/dev/null) || die 'cannot resolve origin push URL'
+  repo=$(repo_from_remote "$fetch_remote") || die 'origin must be a standard GitHub.com HTTPS or SSH URL without embedded credentials'
+  observed=$(repo_from_remote "$push_remote") || die 'origin push URL must be a standard GitHub.com HTTPS or SSH URL'
+  [[ ${repo,,} == "${observed,,}" ]] || die 'origin fetch and push repositories differ'
+  [[ ${repo,,} != mskazemi/aws-dev-pipeline ]] || die 'run from an application repository, not aws-dev-pipeline'
+  version=$(claude --version) || die 'cannot determine Claude Code version'
+  [[ $version =~ ([0-9]+)\.([0-9]+)\.([0-9]+) ]] || die 'cannot parse Claude Code version'
+  local major=${BASH_REMATCH[1]} minor=${BASH_REMATCH[2]} patch=${BASH_REMATCH[3]}
+  (( 10#$major > 2 || (10#$major == 2 && (10#$minor > 1 || (10#$minor == 1 && 10#$patch >= 261))) )) || die 'update Claude Code to a current version (minimum 2.1.261)'
+  auth=$(claude auth status 2>/dev/null) || die 'Claude authentication failed; run claude auth login'
+  if ! printf '%s' "$auth" | python3 -c 'import json,sys; d=json.load(sys.stdin); sys.exit(0 if d.get("loggedIn") is True and d.get("apiProvider") == "firstParty" and d.get("authMethod") in ("claude.ai","oauth_token") and (d.get("subscriptionType") in ("pro","max","ultra","team","enterprise") or (d.get("authMethod") == "oauth_token" and bool(__import__("os").environ.get("CLAUDE_CODE_OAUTH_TOKEN")))) else 1)' 2>/dev/null; then
+    die 'subscription-style Claude authentication not verified; inspect claude auth status --text'
+  fi
+  GH_PROMPT_DISABLED=1 gh auth status --hostname github.com >/dev/null 2>&1 || die 'GitHub authentication failed; run gh auth login'
+  observed=$(GH_PROMPT_DISABLED=1 gh repo view "github.com/$repo" --json nameWithOwner,defaultBranchRef,viewerPermission --jq '[.nameWithOwner, .defaultBranchRef.name, .viewerPermission] | @tsv') || die 'cannot read intended repository with gh'
+  IFS=$'\t' read -r observed branch permission <<< "$observed"
+  [[ ${observed,,} == "${repo,,}" ]] || die 'GitHub repository does not match origin'
+  [[ $branch == main ]] || die 'target default branch is not main; review integration policy before use'
+  case "$permission" in WRITE|MAINTAIN|ADMIN) ;; *) die 'GitHub repository write role not verified' ;; esac
+  # Role and auth type are necessary, not sufficient, for actual token scopes or billing.
+  printf 'PREFLIGHT_OK: %s (main, %s); Claude Code %s\n' "$repo" "$permission" "$version"
+  printf 'Still verify effective Claude permissions, subscription/overage settings, Project scopes, CI and branch rules.\n'
+  if [[ -n $(git -C "$root" status --porcelain) ]]; then
+    printf 'WARNING: working tree has changes; preserve them and use isolated worktrees.\n' >&2
+  fi
+}
+if [[ $mode == check || $mode == start ]]; then
+  preflight
+  [[ $mode != check ]] || exit 0
+fi
 state="$common/appdev"
 mkdir -p -- "$state"
 # Serialize start/stop transitions; the run lock remains held during Claude.
@@ -63,9 +110,6 @@ case "$mode" in
     ;;
   start)
     flock -n 9 || die 'another appdev launcher is active for this local repository'
-    command -v claude >/dev/null || die 'Claude Code is required'
-    command -v gh >/dev/null || die 'GitHub CLI is required'
-    [[ -z ${ANTHROPIC_API_KEY:-} ]] || die 'ANTHROPIC_API_KEY is set; check subscription authentication before launching'
     slots=${2:-3}
     script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
     prompt="$script_dir/../AUTONOMOUS_DEVELOPMENT_MASTER_PROMPT.md"
@@ -83,9 +127,15 @@ case "$mode" in
     printf 'Starting Sonnet Brain with up to %s development slots.\nRun: %s\n' "$slots" "$run" >&2
     export CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=0
     export CLAUDE_CODE_DISABLE_ADVISOR_TOOL=1
+    export CLAUDE_CODE_FORK_SUBAGENT=0
+    export CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH=1
+    export CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS=$((slots + 2))
+    export CLAUDE_CODE_SUBAGENT_MODEL=haiku
+    export CLAUDE_CODE_SUBAGENT_MODEL_FORCE=0
     rc=0
     claude -p --model sonnet --permission-mode dontAsk \
       --append-system-prompt-file "$prompt" \
+      --append-subagent-system-prompt "Work only on the Brain's assigned task in its verified worktree. Do not claim issues, change project status, merge PRs, deploy, alter policy or spend resources. Report exact scope, SHA, checks, failures and limitations; do not spawn nested agents." \
       --output-format stream-json --verbose "$goal" || rc=$?
     printf '%s\n' "$rc" > "$run/exit-code"
     printf 'Claude exited (%s). Reconcile final transcript and GitHub before declaring completion.\n' "$rc" >&2

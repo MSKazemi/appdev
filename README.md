@@ -22,7 +22,15 @@ git remote -v
 git status --short
 ```
 
-Prerequisites: Bash, modern Git (absolute git-common-dir support), util-linux flock, gh, current Claude Code with native /goal in print mode and append-system-prompt-file, trusted application checkout, approved subscription authentication and target-specific scoped permissions. Configure the normal Claude Code permission allow/deny rules once for legitimate repository operations, tests, reading the drain marker and CI/PR management. The launcher uses dontAsk, which denies unapproved calls rather than requesting routine interaction; it never uses bypassPermissions. Required GitHub approvals and unavailable permissions can still block a task. Inspect effective settings, provider and billing before starting. The API-key guard is not a comprehensive provider/billing audit.
+Prerequisites: Bash, modern Git (absolute git-common-dir support), util-linux flock, Python 3 (standard library only), gh, current Claude Code (conservative minimum 2.1.261) with native /goal in print mode, trusted application checkout, approved first-party subscription authentication and target-specific scoped permissions. Only standard GitHub.com HTTPS/SSH origins with a single matching fetch/push repository and default main are supported by this launcher. Configure the normal Claude Code permission allow/deny rules once for legitimate repository operations, tests, reading the drain marker and CI/PR management. The launcher uses dontAsk, which denies unapproved calls rather than requesting routine interaction; it never uses bypassPermissions. Required GitHub approvals and unavailable permissions can still block a task. Inspect effective settings, provider and billing before starting. The preflight rejects common paid-provider environment overrides and checks the reported first-party subscription login, but is not a comprehensive provider/billing audit. Inspect effective settings and disable paid overage.
+
+Run the read-only preflight from the application checkout (start repeats it):
+```bash
+~/projects/aws-dev-pipeline/bin/appdev check
+```
+Expect `PREFLIGHT_OK` for the intended repository. This checks local prerequisites, reported authentication, remote identity, default branch and write role; it does not verify actual subscription billing, token write scopes, Projects V2 permissions, branch rules or CI. If needed, log in with `claude auth login` and `gh auth login`; the owner can grant the required GitHub project scope via `gh auth refresh -s project` when authorized. Configure and verify scoped Claude permissions once in a trusted interactive session (`/permissions`).
+
+**First run:** use a disposable authorized target with real GitHub CI, project, two independent issues and a dependency. Start with two slots and test graceful drain before unattended real-repository use. See the [final readiness review and pilot checklist](docs/FINAL_READINESS_REVIEW.md).
 
 Optionally use tmux to keep the foreground session alive across SSH disconnects:
 ```bash
@@ -48,7 +56,7 @@ alias appdev="$HOME/projects/aws-dev-pipeline/bin/appdev"
 # Then: appdev start 3; appdev status; appdev stop
 ```
 
-The launcher runs Claude in print mode with /goal and streaming JSON output; retain the session/transcript in accordance with confidentiality requirements. It explicitly disables experimental teams and advisor via environment flags; verify effective settings if overridden. Use normal scoped CLI tools and native parallel subagents, not a permanent team for every role. Three slots is a proposed starting limit; reduce it on constrained hosts and increase only after measurement (the launcher accepts 1-6). Full experimental team mode is an optional separate workflow, not required by this launcher.
+The launcher runs Claude in print mode with /goal and streaming JSON output; retain the session/transcript in accordance with confidentiality requirements. It explicitly disables experimental teams, forks, nested agents and advisor via environment flags, sets Haiku as the non-forced default subagent model, and sets the native Agent-tool cap to developer slots + 2. The cap is not a universal process limit. Verify effective settings, real model selection and actual limits. Use normal scoped CLI tools and native parallel subagents, not a permanent team for every role. Three slots is a proposed starting limit; reduce it on constrained hosts and increase only after measurement (the launcher accepts 1-6). Full experimental team mode is an optional separate workflow, not required by this launcher.
 
 ## What happens
 
@@ -67,8 +75,9 @@ RUNNING -> DRAIN_REQUESTED -> finish or checkpoint in-flight work -> verify elig
 | File | Purpose |
 | --- | --- |
 | [AUTONOMOUS_DEVELOPMENT_MASTER_PROMPT.md](AUTONOMOUS_DEVELOPMENT_MASTER_PROMPT.md) | Canonical enterprise operating instructions |
-| [bin/appdev](bin/appdev) | Start/status/graceful-stop launcher |
+| [bin/appdev](bin/appdev) | Read-only check/start/status/graceful-stop launcher |
 | [tests/test_appdev.sh](tests/test_appdev.sh) | Offline launcher smoke tests |
+| [FINAL_READINESS_REVIEW.md](docs/FINAL_READINESS_REVIEW.md) | Tested readiness, known limitations and first live pilot |
 | [ENTERPRISE_STAGED_TESTING.md](docs/ENTERPRISE_STAGED_TESTING.md) | Test tiers, CI sharding, risk gates and measurement |
 | [Agent team architecture](docs/AGENT_TEAM_ARCHITECTURE.md) | Extended roles and optional team design |
 | [Development and merge workflow](docs/DEVELOPMENT_AND_MERGE_WORKFLOW.md) | Issue/PR quality gates and [native GitHub integration contract](docs/DEVELOPMENT_AND_MERGE_WORKFLOW.md#native-github-integration-contract) |
@@ -83,7 +92,7 @@ Run offline wrapper tests without a live Claude subscription or GitHub mutation:
 bash ~/projects/aws-dev-pipeline/tests/test_appdev.sh
 ```
 
-Offline tests passed for argument/API-key guard, command/model/goal construction, duplicate launcher exclusion across linked worktrees, cooperative marker creation and idempotent drain, separate run records, exit-code propagation and prompt-repository self-target guard. These tests use a fake CLI; they do not prove Claude's real scheduling, permissions, model selection, compliance with drain or CI/merge behavior. First live pilot: a disposable authorized repository with multiple independent issues, existing CI and a stop request while work/CI is active. Verify that no new issues are claimed, current work is safely finished or checkpointed, and main remains healthy. Measure throughput and resource use. Then use real applications and scale cautiously.
+Final review: ready for a controlled pilot, not production-certified. Bash syntax and expanded offline tests passed for read-only preflight, invalid auth/version/provider/target and argument guards, command/model/cap/goal construction, duplicate launcher exclusion across linked worktrees, cooperative marker creation and idempotent drain, separate run records, exit-code propagation and prompt-repository self-target guard. These tests use a fake CLI; they do not prove Claude's real scheduling, permissions, model selection, compliance with drain or CI/merge behavior. First live pilot: a disposable authorized repository with multiple independent issues, existing CI and a stop request while work/CI is active. Verify that no new issues are claimed, current work is safely finished or checkpointed, and main remains healthy. Measure throughput and resource use. Then use real applications and scale cautiously.
 
 No target application CI, branch protection, VM, credentials or billing settings changed. Prior docs remain optional references; the master prompt and this README take precedence. Keep this shared repository on main. More automation is justified only by observed problems, not as an initial requirement.
 
