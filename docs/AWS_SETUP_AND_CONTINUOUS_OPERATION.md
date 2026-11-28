@@ -1,6 +1,6 @@
 # AWS Setup and Continuous Operation
 
-> Optional reference: this guide describes extended designs or experiments, not required setup. The current [master prompt](../AUTONOMOUS_DEVELOPMENT_MASTER_PROMPT.md) takes precedence. Start with one Sonnet session and focused on-demand workers; defer additional infrastructure and experimental features until needed.
+> Current default: the [enterprise master prompt](../AUTONOMOUS_DEVELOPMENT_MASTER_PROMPT.md), [appdev launcher](../bin/appdev), and [staged testing policy](ENTERPRISE_STAGED_TESTING.md) take precedence. Begin with a Sonnet Brain and up to three isolated parallel development slots, on-demand QA/review, existing CI, and cooperative drain. This guide retains useful extended research; custom databases, permanent teams and additional infrastructure are optional, not startup requirements.
 
 Status: proposed infrastructure design; not deployed or tested on an AWS VM.
 

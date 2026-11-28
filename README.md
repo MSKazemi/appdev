@@ -1,85 +1,86 @@
 # AWS Autonomous Development Pipeline
 
-A simple reusable Claude Code development prompt for existing applications with GitHub issues, epics, milestones and PRs. Start with one Sonnet Brain, temporary Haiku workers, Sonnet review and the application's existing tests/CI. No custom orchestration infrastructure is required.
+Enterprise continuous development with a Sonnet Brain, parallel Haiku/Sonnet workers, staged testing, independent review, serialized integration and graceful drain. Keep the infrastructure simple: Claude Code native /goal and subagents, Git/GitHub, existing CI, and one small Linux launcher. The master prompt is the operating specification. No new database or orchestration platform is required.
 
-## Quick start
+## Quick start on an existing Linux development VM
 
-Keep one shared pipeline checkout alongside your application repositories. Clone it once using authorized GitHub credentials:
-
+Install/update the shared repository once, outside your application:
 ```bash
 mkdir -p ~/projects
 git clone https://github.com/MSKazemi/aws-dev-pipeline.git ~/projects/aws-dev-pipeline
-```
-
-If already cloned, update it:
-
-```bash
+# If already cloned, update it:
 git -C ~/projects/aws-dev-pipeline pull --ff-only origin main
 ```
 
-From the **target application's root**, verify access:
-
+From the intended application checkout (not aws-dev-pipeline), verify CLI version, authentication, remote and working state:
 ```bash
 cd ~/projects/my-app
 claude --version
+claude auth status --text
 gh auth status
 git remote -v
 git status --short
 ```
 
-Start the Brain:
+Prerequisites: Bash, modern Git (absolute git-common-dir support), util-linux flock, gh, current Claude Code with native /goal in print mode and append-system-prompt-file, trusted application checkout, approved subscription authentication and target-specific scoped permissions. Configure the normal Claude Code permission allow/deny rules once for legitimate repository operations, tests, reading the drain marker and CI/PR management. The launcher uses dontAsk, which denies unapproved calls rather than requesting routine interaction; it never uses bypassPermissions. Required GitHub approvals and unavailable permissions can still block a task. Inspect effective settings, provider and billing before starting. The API-key guard is not a comprehensive provider/billing audit.
 
+Optionally use tmux to keep the foreground session alive across SSH disconnects:
 ```bash
-CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=0 \
-CLAUDE_CODE_DISABLE_ADVISOR_TOOL=1 \
-claude --model sonnet "$(cat "$HOME/projects/aws-dev-pipeline/AUTONOMOUS_DEVELOPMENT_MASTER_PROMPT.md")"
+tmux new -s app-dev
 ```
 
-The Brain reads the target's policies and backlog, uses Haiku for straightforward tasks, escalates complex work to Sonnet, and verifies changes before policy-compliant merges into main. Start with one implementation worker; allow two independent workers after a successful end-to-end cycle. If a separate worker is unnecessary, do not spawn one. Existing repository-required reviews, tests and permission boundaries remain mandatory. Check effective settings if experimental teams or advisors are enabled by other configuration.
-
-Optional: run inside `tmux new -s app-dev` on an existing AWS VM. Detach with Ctrl+B then D, reconnect with `tmux attach -t app-dev`. A tmux session survives SSH disconnection while the VM/processes remain alive; it is not automatic crash recovery.
-
-### Optional shell shortcut
-
-Add to your Bash or Zsh configuration:
-
+Start continuous development with three development slots:
 ```bash
-appdev() {
-  local root prompt
-  root="$(git rev-parse --show-toplevel)" || return 1
-  prompt="$HOME/projects/aws-dev-pipeline/AUTONOMOUS_DEVELOPMENT_MASTER_PROMPT.md"
-  [ -s "$prompt" ] || { printf '%s\n' "Missing prompt: $prompt" >&2; return 1; }
-  (
-    cd "$root" || exit 1
-    CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=0 \
-    CLAUDE_CODE_DISABLE_ADVISOR_TOOL=1 \
-    claude --model sonnet "$(cat "$prompt")"
-  )
-}
+~/projects/aws-dev-pipeline/bin/appdev start 3
 ```
 
-Reload the shell configuration, then run `appdev` inside the intended app checkout. If you installed the earlier team-enabled shortcut, replace it with this version. No existing local shell configuration is modified by this repository update.
+From another terminal in the same application checkout or one of its linked worktrees:
+```bash
+~/projects/aws-dev-pipeline/bin/appdev status
+~/projects/aws-dev-pipeline/bin/appdev stop
+```
 
-## Working-first acceptance
+Stop is a graceful drain request: it writes a per-run marker, does not kill anything, and instructs the Brain to stop claiming new issues while finishing or safely checkpointing already assigned tasks. Follow status and the final transcript. A launcher exit is not proof that all merges passed. Starting again creates a fresh run and reconciles existing work; inspect orphaned workers/PRs before restarting after a crash. Do not run another controller against the same target from another clone/host. The local lock covers only one Git common directory and its linked worktrees. It cannot provide distributed exclusion or detect every orphan after forced termination.
 
-Before adding more automation, demonstrate one real issue -> implementation -> tests -> independent review -> eligible PR merge -> verified main cycle. Then run a second issue without routine human direction. Check actual model routing, permissions, test/merge evidence and resource usage. If failures occur, fix that concrete problem instead of adding infrastructure preemptively. Mandatory approvals and missing permissions may still block individual tasks.
+If an earlier appdev shell function was installed, remove it or use the absolute path above. Optional shell alias:
+```bash
+alias appdev="$HOME/projects/aws-dev-pipeline/bin/appdev"
+# Then: appdev start 3; appdev status; appdev stop
+```
 
-## Documentation
+The launcher runs Claude in print mode with /goal and streaming JSON output; retain the session/transcript in accordance with confidentiality requirements. It explicitly disables experimental teams and advisor via environment flags; verify effective settings if overridden. Use normal scoped CLI tools and native parallel subagents, not a permanent team for every role. Three slots is a proposed starting limit; reduce it on constrained hosts and increase only after measurement (the launcher accepts 1-6). Full experimental team mode is an optional separate workflow, not required by this launcher.
 
-The [master prompt](AUTONOMOUS_DEVELOPMENT_MASTER_PROMPT.md) is the default operating specification. The following references are optional; they do not have to be installed or implemented to start.
+## What happens
+
+The Brain audits the existing backlog and PRs, sets dependency-aware work packets, assigns isolated implementation tasks, dispatches independent work as capacity becomes free, and integrates only eligible reviewed/tested PRs. Local tests are targeted at development checkpoints; expensive suites run on existing CI. Full regressions run when required, risk warrants, or at appropriate scheduled/release gates. See the [enterprise testing policy](docs/ENTERPRISE_STAGED_TESTING.md).
+
+## Graceful shutdown
+
+RUNNING -> DRAIN_REQUESTED -> finish or checkpoint in-flight work -> verify eligible merges/main -> terminal report -> stop. No new backlog claims during drain. Blockers, unresolved required approvals, pending checks or resource limits are reported rather than forcing unsafe completion. The native goal evaluator and model cooperation are not hard enforcement of drain semantics; the shell marker/locking is deterministic, and the actual agent's adherence still needs real target testing. The session can pause/exit on limits or errors. Neither tmux nor the launcher guarantees unattended restart or exactly-once work across VM failure.
+
+## Files
 
 | File | Purpose |
 | --- | --- |
-| [Agent team architecture](docs/AGENT_TEAM_ARCHITECTURE.md) | Extended roles and optional parallel team architecture. |
-| [Development and merge workflow](docs/DEVELOPMENT_AND_MERGE_WORKFLOW.md) | Testing, review and integration quality gates. |
-| [Cost-aware model routing](docs/COST_AWARE_MODEL_ROUTING.md) | Detailed model choices and optional advisor experiments. |
-| [AWS setup and continuous operation](docs/AWS_SETUP_AND_CONTINUOUS_OPERATION.md) | Future persistent supervisor and recovery research. |
-| [Claude Code capability and efficiency audit](docs/CLAUDE_CODE_CAPABILITY_AND_EFFICIENCY_AUDIT.md) | Advanced native capabilities, benchmarks and potential future work. |
+| [AUTONOMOUS_DEVELOPMENT_MASTER_PROMPT.md](AUTONOMOUS_DEVELOPMENT_MASTER_PROMPT.md) | Canonical enterprise operating instructions |
+| [bin/appdev](bin/appdev) | Start/status/graceful-stop launcher |
+| [tests/test_appdev.sh](tests/test_appdev.sh) | Offline launcher smoke tests |
+| [ENTERPRISE_STAGED_TESTING.md](docs/ENTERPRISE_STAGED_TESTING.md) | Test tiers, CI sharding, risk gates and measurement |
+| [Agent team architecture](docs/AGENT_TEAM_ARCHITECTURE.md) | Extended roles and optional team design |
+| [Development and merge workflow](docs/DEVELOPMENT_AND_MERGE_WORKFLOW.md) | Issue/PR quality gates |
+| [Cost-aware model routing](docs/COST_AWARE_MODEL_ROUTING.md) | Haiku-first routing and advisor research |
+| [AWS setup](docs/AWS_SETUP_AND_CONTINUOUS_OPERATION.md) | Optional future recovery infrastructure |
+| [Claude Code capability audit](docs/CLAUDE_CODE_CAPABILITY_AND_EFFICIENCY_AUDIT.md) | Optional advanced research |
 
-Defer custom SQLite scheduling, daemon integration, plugins, hooks, dynamic workflows, cloud automation and advisors until real usage demonstrates the need. Full agent teams are optional, not the normal launch path.
+## Validation and status
 
-## Status
+Run offline wrapper tests without a live Claude subscription or GitHub mutation:
+```bash
+bash ~/projects/aws-dev-pipeline/tests/test_appdev.sh
+```
 
-Documentation and prompt only. The launcher and agent behavior have not been tested on the owner's AWS VM. Continuous operation depends on the session, subscription quota, authentication and target permissions. No new infrastructure, installed service, billing or branch protections have been changed. Keep changes to this shared repository on main. The advanced research is preserved for future use, but the simple master prompt takes precedence for initial development.
+Offline tests passed for argument/API-key guard, command/model/goal construction, duplicate launcher exclusion across linked worktrees, cooperative marker creation and idempotent drain, separate run records, exit-code propagation and prompt-repository self-target guard. These tests use a fake CLI; they do not prove Claude's real scheduling, permissions, model selection, compliance with drain or CI/merge behavior. First live pilot: a disposable authorized repository with multiple independent issues, existing CI and a stop request while work/CI is active. Verify that no new issues are claimed, current work is safely finished or checkpointed, and main remains healthy. Measure throughput and resource use. Then use real applications and scale cautiously.
 
-Official references: [Claude Code CLI](https://code.claude.com/docs/en/cli-reference), [subagents](https://code.claude.com/docs/en/sub-agents), [environment variables](https://code.claude.com/docs/en/env-vars), [permissions](https://code.claude.com/docs/en/permissions).
+No target application CI, branch protection, VM, credentials or billing settings changed. Prior docs remain optional references; the master prompt and this README take precedence. Keep this shared repository on main. More automation is justified only by observed problems, not as an initial requirement.
+
+Official references: [Claude Code /goal](https://code.claude.com/docs/en/goal), [CLI reference](https://code.claude.com/docs/en/cli-reference), [subagents](https://code.claude.com/docs/en/sub-agents), [permission modes](https://code.claude.com/docs/en/permission-modes).

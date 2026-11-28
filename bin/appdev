@@ -1,0 +1,94 @@
+#!/usr/bin/env bash
+# Linux launcher for a single Claude Code Brain per local Git checkout.
+set -euo pipefail
+umask 077
+
+die() { printf 'appdev: %s\n' "$*" >&2; exit 1; }
+usage() { printf 'Usage: appdev start [1-6] | status | stop\nStop requests a graceful drain; it does not kill processes.\n'; }
+mode=${1:-help}
+case "$mode" in
+  help|-h|--help) usage; exit 0 ;;
+  start) [[ $# -le 2 && ${2:-3} =~ ^[1-6]$ ]] || die 'start accepts 1-6 development slots' ;;
+  status|stop|drain) [[ $# -eq 1 ]] || die 'unexpected arguments' ;;
+  *) usage >&2; exit 1 ;;
+esac
+command -v git >/dev/null || die 'git is required'
+command -v flock >/dev/null || die 'flock is required (Linux/util-linux)'
+root=$(git rev-parse --show-toplevel 2>/dev/null) || die 'run inside the intended application checkout'
+common=$(git -C "$root" rev-parse --path-format=absolute --git-common-dir) || die 'cannot find the Git common directory'
+remote=$(git -C "$root" remote get-url origin 2>/dev/null) || die 'target checkout needs an origin remote'
+case "${remote,,}" in
+  *github.com/mskazemi/aws-dev-pipeline|*github.com/mskazemi/aws-dev-pipeline.git|*github.com:mskazemi/aws-dev-pipeline|*github.com:mskazemi/aws-dev-pipeline.git)
+    die 'run from an application repository, not aws-dev-pipeline' ;;
+esac
+state="$common/appdev"
+mkdir -p -- "$state"
+# Serialize start/stop transitions; the run lock remains held during Claude.
+exec 8>"$state/control.lock"
+flock -x 8
+exec 9>"$state/run.lock"
+current_run() {
+  local name
+  [[ -f "$state/current" ]] || return 1
+  IFS= read -r name < "$state/current" || return 1
+  [[ $name =~ ^run\.[A-Za-z0-9]+$ && -d "$state/$name" ]] || return 1
+  printf '%s\n' "$state/$name"
+}
+case "$mode" in
+  status)
+    run=$(current_run) || run=''
+    if flock -n 9; then
+      printf 'NOT_RUNNING\n'
+    elif [[ -n "$run" && -f "$run/drain.request" ]]; then
+      printf 'DRAIN_REQUESTED (launcher lock held)\n'
+    else
+      printf 'RUNNING (launcher lock held)\n'
+    fi
+    if [[ -n "$run" ]]; then
+      printf 'Run: %s\n' "$run"
+      if [[ -f "$run/exit-code" ]]; then
+        printf 'Claude exit code: '; cat "$run/exit-code"
+      fi
+    fi
+    printf 'Process status is not proof of completed or merged work.\n'
+    ;;
+  stop|drain)
+    if flock -n 9; then
+      printf 'No active appdev launcher; nothing to drain.\n'
+      exit 0
+    fi
+    run=$(current_run) || die 'active launcher has no valid run record; inspect it manually'
+    : > "$run/drain.request"
+    printf 'Drain requested. No process was killed.\nMarker: %s\n' "$run/drain.request"
+    ;;
+  start)
+    flock -n 9 || die 'another appdev launcher is active for this local repository'
+    command -v claude >/dev/null || die 'Claude Code is required'
+    command -v gh >/dev/null || die 'GitHub CLI is required'
+    [[ -z ${ANTHROPIC_API_KEY:-} ]] || die 'ANTHROPIC_API_KEY is set; check subscription authentication before launching'
+    slots=${2:-3}
+    script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
+    prompt="$script_dir/../AUTONOMOUS_DEVELOPMENT_MASTER_PROMPT.md"
+    [[ -s "$prompt" ]] || die "master prompt missing: $prompt"
+    run=$(mktemp -d "$state/run.XXXXXXXX")
+    printf '%s\n' "${run##*/}" > "$state/current.tmp.$$"
+    mv -f -- "$state/current.tmp.$$" "$state/current"
+    export APPDEV_DRAIN_FILE="$run/drain.request"
+    export APPDEV_MAX_DEVELOPERS="$slots"
+    # Release the transition lock before starting Claude so stop/status can run.
+    flock -u 8
+    exec 8>&-
+    cd -- "$root"
+    goal="/goal Execute the existing eligible application backlog under the appended master prompt, using up to $slots isolated development slots. Continue until all eligible work is verified or blocked with evidence, or an operator drain is completed. Before every new claim or dispatch, at worker/CI completion, and during bounded waits, check whether APPDEV_DRAIN_FILE exists at $APPDEV_DRAIN_FILE. If it exists, claim no new issues; finish or safely checkpoint every previously assigned task, collect all worker results, verify eligible merges and main, and report any blocked work. Do not exit merely because one PR is opened or one worker finishes. The terminal report must identify the completion reason, exact PR and commit evidence, pending checks, blocked work, and whether active workers remain. Do not claim completion without evidence. Respect existing permissions and subscription limits."
+    printf 'Starting Sonnet Brain with up to %s development slots.\nRun: %s\n' "$slots" "$run" >&2
+    export CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=0
+    export CLAUDE_CODE_DISABLE_ADVISOR_TOOL=1
+    rc=0
+    claude -p --model sonnet --permission-mode dontAsk \
+      --append-system-prompt-file "$prompt" \
+      --output-format stream-json --verbose "$goal" || rc=$?
+    printf '%s\n' "$rc" > "$run/exit-code"
+    printf 'Claude exited (%s). Reconcile final transcript and GitHub before declaring completion.\n' "$rc" >&2
+    exit "$rc"
+    ;;
+esac
