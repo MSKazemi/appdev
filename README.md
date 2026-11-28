@@ -9,6 +9,7 @@ A reusable Brain-led Claude Code engineering workflow for software projects with
 | [AUTONOMOUS_DEVELOPMENT_MASTER_PROMPT.md](AUTONOMOUS_DEVELOPMENT_MASTER_PROMPT.md) | Canonical complete prompt to give Claude Code in the target application repository. |
 | [Agent team architecture](docs/AGENT_TEAM_ARCHITECTURE.md) | Roles, delegation, work ownership, communication and dynamic scheduling. |
 | [Cost-aware model routing](docs/COST_AWARE_MODEL_ROUTING.md) | Haiku-first routing, Sonnet review, escalation and subscription-aware efficiency. |
+| [Claude Code capability and efficiency audit](docs/CLAUDE_CODE_CAPABILITY_AND_EFFICIENCY_AUDIT.md) | Official-docs review: native supervisor, goals, workflows, economy profile and prioritized implementation backlog. |
 | [Development and merge workflow](docs/DEVELOPMENT_AND_MERGE_WORKFLOW.md) | Issue-to-PR state machine, quality gates, merge policy and GitHub reconciliation. |
 | [AWS setup and continuous operation](docs/AWS_SETUP_AND_CONTINUOUS_OPERATION.md) | Interactive startup, persistent supervisor design, recovery and operational safeguards. |
 
@@ -26,6 +27,8 @@ git -C ~/projects/aws-dev-pipeline pull --ff-only origin main
 ```
 
 ### Launch the Brain from an application
+
+The example below enables full teams. For a proposed lower-usage subagent-first profile and its isolation caveats, see the [capability and efficiency audit](docs/CLAUDE_CODE_CAPABILITY_AND_EFFICIENCY_AUDIT.md#5-proposed-economy-launch-profile). The economy profile is not yet benchmarked or installed.
 
 ```bash
 cd ~/projects/my-app
