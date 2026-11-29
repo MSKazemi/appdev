@@ -223,6 +223,36 @@ class GuardTests(unittest.TestCase):
         G.save(self.run / "config.json", config)
         self.assertEqual(G.finalize(self.run, self.root, 0, 0), 0)
 
+    def test_runtime_snapshot_integrity_and_protocol(self):
+        run = self.run.parent / "run.snapshot"
+        run.mkdir()
+        meta = G.snapshot_runtime(run, BASE)
+        self.assertEqual(meta["protocol"], 1)
+        self.assertEqual(set(meta["files"]), set(G.RUNTIME_FILES))
+        self.assertEqual(G.verify_runtime(run), meta)
+        launcher = run / "runtime/bin/appdev"
+        guard = run / "runtime/bin/appdev_guard.py"
+        self.assertTrue(os.access(launcher, os.X_OK))
+        self.assertEqual(launcher.stat().st_mode & 0o777, 0o500)
+        subprocess.run([sys.executable, "-B", str(guard), "configure", str(run),
+                        str(launcher), str(self.root), "local"], check=True, capture_output=True)
+        self.assertEqual(G.load(run / "config.json")["runtime_protocol"], 1)
+        command = G.load(run / "settings.json")["hooks"]["PreToolUse"][0]["hooks"][0]["command"]
+        self.assertIn(str(guard), shlex.split(command))
+        self.assertIn(str(launcher), shlex.split(command))
+        G.save(run / "runtime.json", dict(meta, protocol=999))
+        with self.assertRaises(ValueError):
+            G.verify_runtime(run)
+        G.save(run / "runtime.json", meta)
+        (run / "runtime/bin/appdev_routing.py").unlink()
+        with self.assertRaises(OSError):
+            G.verify_runtime(run)
+        self.assertEqual(G.finalize(run, self.root, 0, 0), 3)
+        self.assertIn("runtime snapshot missing, incompatible, or changed", G.load(run / "outcome.json")["reasons"])
+        (run / "runtime.json").unlink()
+        with self.assertRaises(ValueError):
+            G.verify_runtime(run)
+
     def test_cross_worktree_lock(self):
         sentinel = Path(self.temp.name) / "busy"
         output = Path(self.temp.name) / "order"

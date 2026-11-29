@@ -176,6 +176,28 @@ current_run() {
   [[ $name =~ ^run\.[A-Za-z0-9]+$ && -d "$state/$name" ]] || return 2
   printf '%s\n' "$state/$name"
 }
+# The stop marker is an operator control, so check only the stable run
+# protocol, without executing the session's guard or relying on its files.
+# Unknown protocol or corrupt metadata must not be reinterpreted as legacy.
+check_run_protocol() {
+  python3 - "$1" <<'PY'
+import json, sys
+from pathlib import Path
+run = Path(sys.argv[1])
+try:
+    config = json.loads((run / "config.json").read_text()) if (run / "config.json").exists() else {}
+    if not isinstance(config, dict):
+        sys.exit(1)
+    marker = run / "runtime.json"
+    pinned = marker.exists() or (run / "runtime").exists() or "runtime_protocol" in config
+    if pinned:
+        meta = json.loads(marker.read_text())
+        if not isinstance(meta, dict) or type(meta.get("protocol")) is not int or meta["protocol"] != 1 or config.get("runtime_protocol", 1) != 1:
+            sys.exit(1)
+except (OSError, ValueError):
+    sys.exit(1)
+PY
+}
 case "$mode" in
   status)
     run_rc=0
@@ -274,6 +296,7 @@ case "$mode" in
       exit 0
     fi
     run=$(current_run) || die 'active launcher has no valid run record; inspect it manually'
+    check_run_protocol "$run" || die 'unknown or invalid run protocol; inspect existing controller and recovery evidence'
     if [[ -f "$run/exit-code" ]]; then
       if [[ -f "$run/drain.request" ]]; then
         printf 'Drain already requested; Claude has exited. No process was killed.\n'
@@ -289,8 +312,13 @@ case "$mode" in
     [[ ${APPDEV_DRAIN_FILE:-} == "$run/drain.request" ]] || die 'command requires the active Brain session'
     if flock -n 9; then die 'no active launcher'; fi
     [[ ! -f "$run/exit-code" ]] || die 'Claude has exited; acknowledgement and checkpoint are closed'
+    check_run_protocol "$run" || die 'unknown or invalid run protocol; inspect recovery evidence'
+    if [[ -f "$run/runtime.json" ]]; then
+      guard="$run/runtime/bin/appdev_guard.py"
+      [[ -s "$guard" ]] && python3 -B "$guard" runtime-verify "$run" || die 'pinned runtime missing or changed; recovery required'
+    fi
     # Keep start/stop serialization during acknowledgement/checkpoint creation.
-    python3 "$guard" "$mode" "$run" "${@:2}"
+    python3 -B "$guard" "$mode" "$run" "${@:2}"
     ;;
   start)
     flock -n 9 || die 'another appdev launcher is active for this local repository'
@@ -300,13 +328,23 @@ case "$mode" in
     [[ -s "$agents" ]] || die "agent monitor missing: $agents"
     [[ -s "$script_dir/appdev_routing.py" ]] || die 'model routing module missing'
     [[ -s "$guard" ]] || die "guard missing: $guard"
-    previous=$(current_run) || previous=''
+    previous_rc=0
+    previous=$(current_run) || previous_rc=$?
+    if (( previous_rc == 2 )); then invalid_run_message; exit 1; fi
     if [[ -n "$previous" ]] && ! python3 -c 'import json,sys; from pathlib import Path; p=Path(sys.argv[1])/"outcome.json"; sys.exit(0 if p.is_file() and json.loads(p.read_text()).get("outcome")=="CHECKPOINT_RECORDED" else 1)' "$previous" 2>/dev/null; then
       (( recovery )) || die 'prior run was not verified; inspect appdev recover, confirm old writers are gone, then use start --recover'
     fi
     if ! flock -n "$state/test.lock" true; then die 'a local admitted test is still running; reconcile before starting'; fi
     run=$(mktemp -d "$state/run.XXXXXXXX")
-    python3 "$guard" configure "$run" "$script_dir/appdev" "$root" "$publication" || die 'could not prepare guard and worktree inventory'
+    python3 -B "$guard" snapshot "$run" "$script_dir/.." || die 'could not capture a consistent per-run runtime'
+    # Freeze all session code and prompt paths before publishing current.
+    script_dir="$run/runtime/bin"
+    monitor="$script_dir/appdev_monitor.py"
+    guard="$script_dir/appdev_guard.py"
+    agents="$script_dir/appdev_agents.py"
+    prompt="$script_dir/../AUTONOMOUS_DEVELOPMENT_MASTER_PROMPT.md"
+    export PYTHONDONTWRITEBYTECODE=1
+    python3 -B "$guard" configure "$run" "$script_dir/appdev" "$root" "$publication" || die 'could not prepare pinned guard and worktree inventory'
     if [[ -n "$previous" ]]; then printf '%s\n' "$previous" > "$run/previous-run"; fi
     printf '%s\n' "$slots" > "$run/slots"
     printf '%s\n' "${run##*/}" > "$state/current.tmp.$$"
@@ -357,7 +395,7 @@ case "$mode" in
     exec 8>&-
     printf 'Claude exited (%s); monitor exited (%s). Reconcile final transcript and GitHub before declaring completion.\n' "$rc" "$monitor_rc" >&2
     final_rc=0
-    python3 "$guard" finalize "$run" "$root" "$rc" "$monitor_rc" || final_rc=$?
+    python3 -B "$guard" finalize "$run" "$root" "$rc" "$monitor_rc" || final_rc=$?
     if (( rc != 0 )); then exit "$rc"; fi
     if (( monitor_rc != 0 )); then exit "$monitor_rc"; fi
     exit "$final_rc"

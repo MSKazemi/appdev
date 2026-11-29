@@ -128,8 +128,19 @@ expect_fail bash "$appdev" start 2 extra
 ANTHROPIC_API_KEY=fake expect_fail bash "$appdev" start
 [[ $(bash "$appdev" stop) == "No active appdev launcher; nothing to drain." ]]
 printf 'PASS read-only preflight, auth/version/provider/target guards and argument validation\n'
-bash "$appdev" start 3 > "$work/first.log" 2>&1 & pid=$!
+# Start through a disposable copy so a real installation update can be
+# simulated without altering the source checkout or its other tests.
+install="$work/install version"
+mkdir -p "$install/bin"
+cp "$base"/bin/appdev* "$install/bin/"
+cp "$base/AUTONOMOUS_DEVELOPMENT_MASTER_PROMPT.md" "$install/"
+bash "$install/bin/appdev" start 3 > "$work/first.log" 2>&1 & pid=$!
 run1=$(wait_ready)
+[[ -s "$run1/runtime.json" ]]
+cmp "$install/bin/appdev" "$run1/runtime/bin/appdev"
+cmp "$install/bin/appdev_guard.py" "$run1/runtime/bin/appdev_guard.py"
+cmp "$install/AUTONOMOUS_DEVELOPMENT_MASTER_PROMPT.md" "$run1/runtime/AUTONOMOUS_DEVELOPMENT_MASTER_PROMPT.md"
+grep -Fq "$run1/runtime/bin/appdev" "$run1/drain.request.args"
 [[ $(cat "$run1/drain.request.slots") == 3 ]]
 grep -Fxq -- '--permission-mode' "$run1/drain.request.args"
 grep -Fxq -- 'dontAsk' "$run1/drain.request.args"
@@ -156,6 +167,11 @@ printf 'PASS readable logs, observed worker status, private raw stream and optio
 expect_fail bash "$appdev" start 2
 (cd "$work/linked"; expect_fail bash "$appdev" start 1)
 printf 'PASS launch contract and shared worktree lock\n'
+# Replace the shared guard atomically while the active run is still using
+# its hooks. An incompatible replacement must not affect its finalization.
+printf '%s\n' 'raise SystemExit("incompatible installation fixture")' > "$install/bin/guard.next"
+mv "$install/bin/guard.next" "$install/bin/appdev_guard.py"
+printf '\nUpdated installation prompt fixture B.\n' >> "$install/AUTONOMOUS_DEVELOPMENT_MASTER_PROMPT.md"
 [[ $(cd "$work/linked"; bash "$appdev" stop) == *"No process was killed"* ]]
 [[ -f "$run1/drain.request" ]]
 [[ $(bash "$appdev" status) == DRAIN_REQUESTED* ]]
@@ -168,6 +184,18 @@ wait "$pid"; pid=''
 [[ $(timeout 5s bash "$appdev" agent --follow) == *'NOT_RUNNING'* ]]
 expect_fail bash "$appdev" agents --unknown
 printf 'PASS cooperative stop and exit recording\n'
+cmp "$base/bin/appdev_guard.py" "$run1/runtime/bin/appdev_guard.py"
+if cmp -s "$install/AUTONOMOUS_DEVELOPMENT_MASTER_PROMPT.md" "$run1/runtime/AUTONOMOUS_DEVELOPMENT_MASTER_PROMPT.md"; then
+  echo 'active prompt changed during installation upgrade' >&2; exit 1
+fi
+# Restore a compatible version B guard; its new prompt must appear only in
+# subsequent runs. Invalid current pointers must never be overwritten.
+cp "$base/bin/appdev_guard.py" "$install/bin/appdev_guard.py"
+printf '%s\n' '../invalid' > "$state/current"
+expect_fail bash "$appdev" start 1 --recover
+[[ $(cat "$state/current") == '../invalid' ]]
+printf '%s\n' "${run1##*/}" > "$state/current"
+printf 'PASS active runtime snapshot survives installation replacement; invalid history preserved\n'
 
 # Select a known application checkout from another directory; linked
 # worktrees must resolve to the same Git-common run history.
@@ -204,13 +232,17 @@ expect_fail bash "$appdev" --repo "$work/target" stop
 expect_fail bash "$appdev" --repo "$work/target" test -- true
 GIT_DIR="$work/no history/.git" expect_fail bash "$appdev" --repo "$work/target" agents
 printf 'PASS explicit monitoring checkout, linked worktree, raw output, missing/invalid history and read-only scope\n'
-FAKE_EXIT=17 bash "$appdev" start 1 > "$work/second.log" 2>&1 & pid=$!
+FAKE_EXIT=17 bash "$install/bin/appdev" start 1 > "$work/second.log" 2>&1 & pid=$!
 for ((i=0;i<200;i++)); do
   if [[ $(cat "$state/current") != "${run1##*/}" ]]; then break; fi
   sleep 0.05
 done
 run2=$(wait_ready)
 [[ $run1 != "$run2" && ! -f "$run2/drain.request" ]]
+cmp "$install/AUTONOMOUS_DEVELOPMENT_MASTER_PROMPT.md" "$run2/runtime/AUTONOMOUS_DEVELOPMENT_MASTER_PROMPT.md"
+if cmp -s "$run1/runtime/AUTONOMOUS_DEVELOPMENT_MASTER_PROMPT.md" "$run2/runtime/AUTONOMOUS_DEVELOPMENT_MASTER_PROMPT.md"; then
+  echo 'new run did not capture updated prompt' >&2; exit 1
+fi
 bash "$appdev" drain >/dev/null
 rc=0; wait "$pid" || rc=$?; pid=''
 [[ $rc == 17 && $(cat "$run2/exit-code") == 17 && $(cat "$run2/monitor-exit-code") == 0 ]]

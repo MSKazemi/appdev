@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Session-local admission and conservative shutdown evidence; not a sandbox."""
 import fcntl
+import hashlib
 import json
 import os
 import re
@@ -16,6 +17,12 @@ INTERRUPTED = {"killed", "stopped", "cancelled", "canceled"}
 TERMINAL = INTERRUPTED | {"completed", "failed"}
 SPAWN = {"Agent", "Task"}
 UNSUPPORTED = {"Workflow", "Monitor", "TeamCreate", "CronCreate", "ScheduleWakeup", "PowerShell"}
+RUNTIME_PROTOCOL = 1
+RUNTIME_FILES = (
+    "bin/appdev", "bin/appdev_guard.py", "bin/appdev_monitor.py",
+    "bin/appdev_agents.py", "bin/appdev_routing.py",
+    "AUTONOMOUS_DEVELOPMENT_MASTER_PROMPT.md",
+)
 
 
 def load(path):
@@ -30,6 +37,75 @@ def save(path, data):
     tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
     tmp.write_text(json.dumps(data, ensure_ascii=True) + "\n", encoding="utf-8")
     tmp.replace(path)
+
+
+
+def digest(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def runtime_identity(files):
+    return digest(json.dumps(files, sort_keys=True, separators=(",", ":")).encode("ascii"))
+
+
+def source_head(source):
+    # A copied installation need not have Git metadata. The exact working
+    # bytes, rather than HEAD alone, identify the snapshot (dirty installs
+    # are supported for development and offline testing).
+    if not (source / ".git").exists():
+        return None
+    return subprocess.check_output(["git", "-C", str(source), "rev-parse", "--verify", "HEAD"],
+                                   stderr=subprocess.DEVNULL, timeout=5).decode("ascii").strip()
+
+
+def snapshot_runtime(run, source):
+    source = source.resolve()
+    head = source_head(source)
+    contents = {name: (source / name).read_bytes() for name in RUNTIME_FILES}
+    if not all(contents.values()):
+        raise ValueError("runtime source contains an empty required file")
+    # Refuse a detected installation update during startup; this is not a
+    # filesystem transaction. Do not update the installation during startup.
+    if any((source / name).read_bytes() != data for name, data in contents.items()) or source_head(source) != head:
+        raise ValueError("installation changed during runtime capture; retry after updating")
+    snapshot = run / "runtime"
+    snapshot.mkdir(mode=0o700)
+    for name, data in contents.items():
+        dest = snapshot / name
+        dest.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        dest.write_bytes(data)
+        dest.chmod(0o500 if name == "bin/appdev" else 0o400)
+    files = {name: digest(data) for name, data in contents.items()}
+    save(run / "runtime.json", {"protocol": RUNTIME_PROTOCOL, "identity": runtime_identity(files),
+                                "source_head": head, "files": files})
+    return verify_runtime(run)
+
+
+def runtime_manifest(run):
+    config = load(run / "config.json")
+    path = run / "runtime.json"
+    if not path.exists() and not (run / "runtime").exists() and "runtime_protocol" not in config:
+        return None  # pre-snapshot legacy run
+    meta = load(path)
+    if (type(meta.get("protocol")) is not int or meta["protocol"] != RUNTIME_PROTOCOL
+            or config.get("runtime_protocol", RUNTIME_PROTOCOL) != RUNTIME_PROTOCOL):
+        raise ValueError("missing or unsupported runtime protocol")
+    files = meta.get("files")
+    if (not isinstance(files, dict) or set(files) != set(RUNTIME_FILES)
+            or any(not isinstance(value, str) or not re.fullmatch(r"[0-9a-f]{64}", value)
+                   for value in files.values()) or meta.get("identity") != runtime_identity(files)):
+        raise ValueError("invalid runtime manifest")
+    return meta
+
+
+def verify_runtime(run):
+    meta = runtime_manifest(run)
+    if meta is not None:
+        for name, expected in meta["files"].items():
+            path = run / "runtime" / name
+            if path.is_symlink() or digest(path.read_bytes()) != expected:
+                raise ValueError("runtime snapshot content mismatch")
+    return meta
 
 
 def git(root, *args):
@@ -76,9 +152,16 @@ def configure(run, launcher, root, publication):
     if any("error" in row for row in before):
         raise ValueError("worktree inventory incomplete; inspect appdev recover")
     save(run / "before.json", {"worktrees": before})
-    save(run / "config.json", {"root": str(root), "publication": publication,
-                               "routing_policy": POLICY, "invocation_evidence": 1})
-    command = shlex.join([sys.executable, str(Path(__file__).resolve()), "hook", str(run), str(launcher)])
+    config = {"root": str(root), "publication": publication,
+              "routing_policy": POLICY, "invocation_evidence": 1}
+    runtime = verify_runtime(run)
+    if runtime is not None:
+        if (launcher.resolve() != (run / "runtime/bin/appdev").resolve()
+                or Path(__file__).resolve() != (run / "runtime/bin/appdev_guard.py").resolve()):
+            raise ValueError("run configuration must use its pinned runtime")
+        config["runtime_protocol"] = RUNTIME_PROTOCOL
+    save(run / "config.json", config)
+    command = shlex.join([sys.executable, "-B", str(Path(__file__).resolve()), "hook", str(run), str(launcher)])
     hooks = {event: [{"hooks": [{"type": "command", "command": command, "timeout": 15}]}]
              for event in ("SessionStart", "PreToolUse", "Stop")}
     save(run / "settings.json", {"hooks": hooks, "env": {
@@ -252,6 +335,10 @@ def hook(run, launcher, data):
 def finalize(run, root, rc, monitor_rc):
     reasons = []
     try:
+        verify_runtime(run)
+    except (OSError, ValueError):
+        reasons.append("runtime snapshot missing, incompatible, or changed")
+    try:
         with (run.parent / "test.lock").open("a") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except OSError:
@@ -315,7 +402,16 @@ def main():
         describe(inventory(Path(argv[0])))
         return 0
     run = Path(argv[0])
-    if action == "configure":
+    if action in {"snapshot", "runtime-verify"}:
+        try:
+            if action == "snapshot":
+                snapshot_runtime(run, Path(argv[1]))
+            elif verify_runtime(run) is None:
+                raise ValueError("run has no pinned runtime")
+        except (OSError, ValueError, subprocess.SubprocessError) as exc:
+            print("appdev runtime: " + str(exc), file=sys.stderr)
+            return 2
+    elif action == "configure":
         configure(run, Path(argv[1]), Path(argv[2]), argv[3])
     elif action == "hook":
         try:
@@ -345,6 +441,16 @@ def main():
         return finalize(run, Path(argv[1]), int(argv[2]), int(argv[3]))
     elif action == "status":
         config = load(run / "config.json")
+        try:
+            runtime = verify_runtime(run)
+            if runtime is None:
+                print("Runtime snapshot: legacy (shared installation)")
+            else:
+                print(f"Runtime snapshot: protocol {runtime['protocol']}; verified identity {runtime['identity'][:16]}")
+                if runtime.get("source_head"):
+                    print("Installation HEAD at capture (working bytes may differ): " + runtime["source_head"][:12])
+        except (OSError, ValueError):
+            print("Runtime snapshot: missing, incompatible, or changed; inspect recovery")
         if config:
             print("Publication: " + config["publication"])
             print("Guard: " + ("startup observed" if (run / "guard.ready").exists() else "not observed"))
