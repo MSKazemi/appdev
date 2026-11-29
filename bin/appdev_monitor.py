@@ -333,8 +333,9 @@ class Observer:
             for key in ended[:-20]:
                 del d["tasks"][key]
             current = tuple(task.get(key) for key in ("status", "description", "kind", "last_tool"))
-            # Keep raw events and snapshot updates, suppress only identical active progress display.
-            if subtype == "task_progress" and task["status"] not in TERMINAL and current == previous:
+            # Keep raw events and snapshot updates; suppress only identical repeats in
+            # the display: active progress, or a second report of the same terminal state.
+            if current == previous and (task["status"] in TERMINAL or subtype == "task_progress"):
                 return lines
             elapsed = f'; observed elapsed={max(0, int(task["updated"] - task["started"]))}s' if "started" in task and task["status"] in TERMINAL else ""
             lines.append(("TASK", f'{task["status"]}: task={task["display_id"]} {task["description"]} ({task["kind"]})' + (f'; last tool: {task["last_tool"]}' if task["last_tool"] else "") + elapsed))

@@ -250,6 +250,19 @@ class MonitorSnapshotTests(unittest.TestCase):
                                          capture_output=True, text=True, timeout=20)
                 self.assertIn("Final report: " + str(saved), summary.stdout)
 
+    def test_repeated_terminal_task_report_is_shown_once(self):
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "bin"))
+        from appdev_monitor import Observer
+        observer = Observer()
+        base = {"type": "system", "task_id": "t1", "description": "Run tests", "task_type": "local_agent"}
+        shown = []
+        for subtype, status in (("task_started", None), ("task_updated", "completed"),
+                                ("task_notification", "completed"), ("task_updated", "failed")):
+            event = dict(base, subtype=subtype, **({"status": status} if status else {}))
+            shown += [m for role, m in observer.consume(event) if role == "TASK"]
+        self.assertEqual([m.split(":", 1)[0] for m in shown], ["running", "completed", "failed"])
+        self.assertEqual(observer.data["events"], 4)  # every event still counted
+
 
 if __name__ == "__main__":
     unittest.main()
