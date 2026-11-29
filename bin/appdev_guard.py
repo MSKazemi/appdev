@@ -178,14 +178,99 @@ def deny(reason):
     return {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": reason}}
 
 
-def shell_segments(command):
-    lexer = shlex.shlex(command, posix=True, punctuation_chars=";&|<>()\n")
+SHELLS = {"sh", "bash", "dash", "zsh", "ksh"}
+SHELL_PREFIXES = {"env", "timeout", "command", "exec", "nice", "time", "stdbuf"}
+PUNCTUATION = ";&|<>()`\n"
+MAX_SHELL_DEPTH = 4
+
+
+def shell_payload(tokens):
+    """Return the -c script of a (possibly prefixed) shell invocation, else None."""
+    shell = next((i for i, token in enumerate(tokens) if Path(token).name in SHELLS), None)
+    if shell is None:
+        return None
+    # Only simple wrappers and their options/assignments/durations may precede.
+    if not all(Path(token).name in SHELL_PREFIXES or token.startswith("-")
+               or re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*=.*|[0-9.]+[smhd]?", token)
+               for token in tokens[:shell]):
+        return None
+    script = False
+    for token in tokens[shell + 1:]:
+        if token.startswith("-") and not token.startswith("--") and len(token) > 1:
+            script = script or "c" in token[1:]
+            continue
+        return token if script else None
+    # "-c" without a script cannot be classified.
+    return "" if script else None
+
+
+def shell_segments(command, depth=0):
+    """Split a command into argv segments, including nested shell -c scripts
+    and command substitutions. Raises ValueError when it cannot classify."""
+    if depth > MAX_SHELL_DEPTH:
+        raise ValueError("nested shell depth exceeded")
+    parts = []
+    for part in _segments(command):
+        parts.extend(expand_argv(part, depth))
+    for inner in substitutions(command):
+        parts.extend(shell_segments(inner, depth + 1))
+    return parts
+
+
+def expand_argv(argv, depth=0):
+    """One argv segment followed by the segments of its shell -c script, if any."""
+    payload = shell_payload(argv)
+    if payload is None:
+        return [argv]
+    if not payload.strip():
+        raise ValueError("unclassifiable shell -c invocation")
+    return [argv, *shell_segments(payload, depth + 1)]
+
+
+def substitutions(command):
+    """Executable $(...) and backtick bodies, including inside double quotes
+    but not single quotes (where the shell treats them as literal text)."""
+    found, i, n, quote = [], 0, len(command), None
+    while i < n:
+        c = command[i]
+        if quote == "'":
+            quote = None if c == "'" else quote
+            i += 1
+        elif c == "\\":
+            i += 2
+        elif c == "'" and quote is None:
+            quote, i = "'", i + 1
+        elif c == '"':
+            quote, i = (None if quote == '"' else '"'), i + 1
+        elif c == "`":
+            j = i + 1
+            while j < n and command[j] != "`":
+                j += 2 if command[j] == "\\" else 1
+            found.append(command[i + 1:j])
+            i = j + 1
+        elif command.startswith("$(", i):
+            depth, j = 1, i + 2
+            while j < n and depth:
+                if command[j] == "\\":
+                    j += 2
+                    continue
+                depth += {"(": 1, ")": -1}.get(command[j], 0)
+                j += 1
+            found.append(command[i + 2:j - 1] if depth == 0 else command[i + 2:])
+            i = j
+        else:
+            i += 1
+    return found
+
+
+def _segments(command):
+    lexer = shlex.shlex(command, posix=True, punctuation_chars=PUNCTUATION)
     lexer.whitespace = " \t\r"
     lexer.whitespace_split = True
     lexer.commenters = ""
     parts, part = [], []
     for token in lexer:
-        if token and all(c in ";&|<>()\n" for c in token):
+        if token and all(c in PUNCTUATION for c in token):
             if part:
                 parts.append(part)
                 part = []
@@ -247,18 +332,20 @@ def pretool(data, run, launcher):
     if not isinstance(tool, str) or not isinstance(args, dict):
         return deny("Malformed tool event; no admission")
     drain = (run / "drain.request").exists()
+    config = load(run / "config.json")
+    local = config.get("publication") != "publish"
     if tool in UNSUPPORTED or args.get("run_in_background"):
         return deny("Use foreground tools only; background task paths are disabled for safe draining")
     if drain and tool in SPAWN:
         return deny("Drain requested: no new worker dispatch; checkpoint work and pending CI")
-    if tool in SPAWN and load(run / "config.json").get("routing_policy") == POLICY:
+    if tool in SPAWN and config.get("routing_policy") == POLICY:
         # Only newly configured runs opt in; updating the launcher while an
         # older Brain is working must not change its dispatch contract.
         reason = admission_error(args)
         if reason:
             return deny(reason)
         # No allow decision or rewritten input: normal permissions still apply.
-    if load(run / "config.json").get("publication") != "publish" and tool.startswith("mcp__"):
+    if local and tool.startswith("mcp__"):
         return deny("Local-only run: use native read-only Git/GitHub CLI operations, not MCP tools")
     if tool != "Bash":
         return {}
@@ -268,18 +355,23 @@ def pretool(data, run, launcher):
     try:
         parts = shell_segments(command)
     except ValueError:
-        return deny("Use a simple foreground command, without shell background jobs")
+        return deny("Use a simple, parseable foreground command, without shell background jobs")
     # The supported wrapper invocation is deliberately a single argv command.
-    wrapped = (len(parts) == 1 and len(parts[0]) > 3 and parts[0][:3] == [str(launcher), "test", "--"]
+    top = _segments(command)
+    wrapped = (len(top) == 1 and len(top[0]) > 3 and top[0][:3] == [str(launcher), "test", "--"]
                and not any(c in command for c in ";&|<>\n`$") )
     if wrapped:
         # The local test lock is not a way to bypass foreground/drain controls.
-        payload = parts[0][3:]
-        if remote_write(payload):
+        # Nested shell scripts in the payload get the same classification.
+        try:
+            payload = expand_argv(top[0][3:])
+        except ValueError:
+            return deny("Use a simple, parseable test command")
+        if any(remote_write(p) for p in payload):
             return deny("The test wrapper cannot perform GitHub writes")
-        if ci_watch(payload):
+        if any(ci_watch(p) for p in payload):
             return deny("The test wrapper is for local tests, not CI watches; use an allowed CI snapshot")
-        if detached_command(payload):
+        if any(detached_command(p) for p in payload):
             return deny("Do not launch separate sessions or detached jobs through the test wrapper")
         return {}
     for part in parts:
@@ -290,7 +382,7 @@ def pretool(data, run, launcher):
             return deny("Do not launch separate sessions or detached jobs")
         if recognized_test(part):
             return deny(f"Run tests via {shlex.quote(str(launcher))} test -- <command> in the intended worktree")
-        if load(run / "config.json").get("publication") != "publish" and remote_write(part):
+        if local and remote_write(part):
             return deny("Local-only run: retain changes locally; do not publish or mutate GitHub")
     return {}
 
@@ -307,7 +399,7 @@ def transition_lock(run, timeout=5):
                 break
             except BlockingIOError:
                 if time.monotonic() >= deadline:
-                    raise TimeoutError("appdev control transition busy; retry after inspecting status")
+                    raise TimeoutError("appdev control transition busy; retry after inspecting status") from None
                 time.sleep(0.05)
         yield
 

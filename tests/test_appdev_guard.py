@@ -72,6 +72,28 @@ class GuardTests(unittest.TestCase):
         G.configure(self.run, LAUNCHER, self.root, "publish")
         self.assertFalse(self.denied("Bash", command="gh pr create"))
 
+    def test_nested_shell_payloads(self):
+        # Shell -c payloads and command substitution are re-parsed, not opaque tokens.
+        for command in ("bash -c 'git push origin main'", 'sh -c "gh pr create --fill"',
+                        "/bin/bash -lc 'git push'", "zsh -c 'cd /tmp && git push'",
+                        "env FOO=1 bash -c 'gh pr merge 1'", "bash -c \"bash -c 'git push'\"",
+                        "bash -c pytest", "sh -c 'uv run pytest tests'", "echo `pytest`",
+                        "echo $(git push)", "bash -c 'sleep 9 &'", "bash -c 'unterminated"):
+            self.assertTrue(self.denied("Bash", command=command), command)
+        prefix = shlex.quote(str(LAUNCHER)) + " test -- "
+        for command in ("bash -c 'git push'", "sh -c 'gh pr create'", "bash -c 'nohup x'"):
+            self.assertTrue(self.denied("Bash", command=prefix + command), command)
+        # Ordinary nested reads and the supported wrapper still pass.
+        self.assertFalse(self.denied("Bash", command="bash -c 'git status'"))
+        self.assertFalse(self.denied("Bash", command=prefix + "bash -c 'pytest tests'"))
+        self.assertFalse(self.denied("Bash", command="bash scripts/build.sh"))
+        # Literal (single-quoted or escaped) backticks are not executed by the shell.
+        self.assertFalse(self.denied("Bash", command="git commit -m 'docs: run `pytest` first'"))
+        self.assertFalse(self.denied("Bash", command='git commit -m "docs: run \\`pytest\\` first"'))
+        self.assertTrue(self.denied("Bash", command='git commit -m "x `git push`"'))
+        G.configure(self.run, LAUNCHER, self.root, "publish")
+        self.assertFalse(self.denied("Bash", command="bash -c 'git push origin feature'"))
+
     def test_explicit_model_admission(self):
         self.assertEqual(self.settings["env"]["CLAUDE_CODE_SUBAGENT_MODEL"], "haiku")
         self.assertEqual(self.settings["env"]["CLAUDE_CODE_SUBAGENT_MODEL_FORCE"], "0")
