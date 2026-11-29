@@ -36,10 +36,10 @@ class GuardTests(unittest.TestCase):
         subprocess.run(["git", "init", "-q", "-b", "main", str(self.root)], check=True)
         self.git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-q", "--allow-empty", "-m", "initial")
         self.git("worktree", "add", "-q", "-b", "worker", str(self.linked))
-        self.run = self.root / ".git/appdev/run.test"
-        self.run.mkdir(parents=True)
-        G.configure(self.run, LAUNCHER, self.root, "local")
-        self.settings = G.load(self.run / "settings.json")
+        self.run_dir = self.root / ".git/appdev/run.test"
+        self.run_dir.mkdir(parents=True)
+        G.configure(self.run_dir, LAUNCHER, self.root, "local")
+        self.settings = G.load(self.run_dir / "settings.json")
 
     def git(self, *args):
         return subprocess.run(["git", "-C", str(self.root), *args], check=True, capture_output=True)
@@ -69,7 +69,7 @@ class GuardTests(unittest.TestCase):
         self.assertTrue(self.denied("Bash", command="gh run watch 123"))
         self.assertFalse(self.denied("Bash", command="timeout 60s gh run watch 123"))
         self.assertTrue(self.denied("mcp__github__create_pull_request"))
-        G.configure(self.run, LAUNCHER, self.root, "publish")
+        G.configure(self.run_dir, LAUNCHER, self.root, "publish")
         self.assertFalse(self.denied("Bash", command="gh pr create"))
 
     def test_nested_shell_payloads(self):
@@ -91,7 +91,7 @@ class GuardTests(unittest.TestCase):
         self.assertFalse(self.denied("Bash", command="git commit -m 'docs: run `pytest` first'"))
         self.assertFalse(self.denied("Bash", command='git commit -m "docs: run \\`pytest\\` first"'))
         self.assertTrue(self.denied("Bash", command='git commit -m "x `git push`"'))
-        G.configure(self.run, LAUNCHER, self.root, "publish")
+        G.configure(self.run_dir, LAUNCHER, self.root, "publish")
         self.assertFalse(self.denied("Bash", command="bash -c 'git push origin feature'"))
 
     def test_explicit_model_admission(self):
@@ -108,11 +108,11 @@ class GuardTests(unittest.TestCase):
             self.assertTrue(self.denied(name, description="missing class", model="haiku"))
             self.assertTrue(self.denied(name, description="routine:"))
         # Preserve the dispatch contract of sessions configured before this upgrade.
-        config = G.load(self.run / "config.json")
+        config = G.load(self.run_dir / "config.json")
         config.pop("routing_policy")
-        G.save(self.run / "config.json", config)
+        G.save(self.run_dir / "config.json", config)
         self.assertEqual(self.tool("Agent", prompt="legacy fixture"), {})
-        (self.run / "drain.request").touch()
+        (self.run_dir / "drain.request").touch()
         self.assertTrue(self.denied("Agent", description="routine: small fix", model="haiku"))
 
     def test_drain_gate(self):
@@ -120,39 +120,39 @@ class GuardTests(unittest.TestCase):
         self.assertFalse(self.denied("Agent", prompt="Implement", description="routine: small fix", model="haiku"))
         self.assertTrue(self.denied("Agent", run_in_background=True))
         self.assertTrue(self.denied("Bash", command="sleep 2 &"))
-        (self.run / "drain.request").touch()
+        (self.run_dir / "drain.request").touch()
         self.assertTrue(self.denied("Agent", prompt="new task", description="routine: small fix", model="haiku"))
-        self.assertTrue((self.run / "drain.observed").exists())
-        self.assertFalse((self.run / "drain.ack").exists())
+        self.assertTrue((self.run_dir / "drain.observed").exists())
+        self.assertFalse((self.run_dir / "drain.ack").exists())
         self.assertFalse(self.denied("Bash", command="git status --short"))
         self.assertTrue(self.denied("Bash", command="timeout 60s gh pr checks 123 --watch"))
         self.assertEqual(self.hook("Stop", background_tasks=[])['decision'], "block")
-        G.save(self.run / "drain.ack", {"time": time.time()})
-        G.save(self.run / "checkpoint.json", {"time": time.time(), "reason": "drained", "note": "pending CI", "worktrees": G.inventory(self.root)})
+        G.save(self.run_dir / "drain.ack", {"time": time.time()})
+        G.save(self.run_dir / "checkpoint.json", {"time": time.time(), "reason": "drained", "note": "pending CI", "worktrees": G.inventory(self.root)})
         self.assertEqual(self.hook("Stop", background_tasks=[{"id": "test"}])['decision'], "block")
         self.assertEqual(self.hook("Stop" )['decision'], "block")
         self.assertEqual(self.hook("Stop", background_tasks=[], session_crons=[]), {})
-        G.save(self.run / "progress.json", {"tasks": {}, "interrupted": False, "unparsed": 0, "result": "success",
+        G.save(self.run_dir / "progress.json", {"tasks": {}, "interrupted": False, "unparsed": 0, "result": "success",
                                             "invocation_evidence": {"version": 1, "observed": 0, "returned": 0,
                                                                     "unresolved": 0, "ambiguous": False}})
-        self.assertEqual(G.finalize(self.run, self.root, 0, 0), 0)
-        self.assertEqual(G.load(self.run / "outcome.json")["outcome"], "CHECKPOINT_RECORDED")
+        self.assertEqual(G.finalize(self.run_dir, self.root, 0, 0), 0)
+        self.assertEqual(G.load(self.run_dir / "outcome.json")["outcome"], "CHECKPOINT_RECORDED")
         # A later tool call invalidates the terminal checkpoint, even if the status paths are unchanged.
         self.tool("Bash", command="git status --short")
         self.assertEqual(self.hook("Stop", background_tasks=[])['decision'], "block")
-        self.assertEqual(G.finalize(self.run, self.root, 0, 0), 3)
-        (self.run / "checkpoint.stale").unlink()
+        self.assertEqual(G.finalize(self.run_dir, self.root, 0, 0), 3)
+        (self.run_dir / "checkpoint.stale").unlink()
         self.hook("Stop", background_tasks=[])
         # A later edit invalidates the inventory; no deletion or mutation by finalizer.
         (self.linked / "unfinished.py").write_text("unfinished\n")
-        self.assertEqual(G.finalize(self.run, self.root, 0, 0), 3)
+        self.assertEqual(G.finalize(self.run_dir, self.root, 0, 0), 3)
         self.assertTrue((self.linked / "unfinished.py").exists())
         self.assertIn("?? unfinished.py", next(x for x in G.inventory(self.root) if x["path"] == str(self.linked))["changes"])
         # Even with a new checkpoint, cancellation is not green evidence.
-        G.save(self.run / "checkpoint.json", {"time": time.time(), "reason": "drained", "note": "pending CI", "worktrees": G.inventory(self.root)})
+        G.save(self.run_dir / "checkpoint.json", {"time": time.time(), "reason": "drained", "note": "pending CI", "worktrees": G.inventory(self.root)})
         self.hook("Stop", background_tasks=[])
-        G.save(self.run / "progress.json", {"tasks": {}, "interrupted": True, "unparsed": 0, "result": "success"})
-        self.assertEqual(G.finalize(self.run, self.root, 0, 0), 3)
+        G.save(self.run_dir / "progress.json", {"tasks": {}, "interrupted": True, "unparsed": 0, "result": "success"})
+        self.assertEqual(G.finalize(self.run_dir, self.root, 0, 0), 3)
 
     def test_background_and_wrapped_ci_admission(self):
         prefix = shlex.quote(str(LAUNCHER)) + " test -- "
@@ -166,14 +166,14 @@ class GuardTests(unittest.TestCase):
                         prefix + "python -m pytest tests/test_a.py"):
             with self.subTest(command=command):
                 self.assertFalse(self.denied("Bash", command=command))
-        (self.run / "drain.request").touch()
+        (self.run_dir / "drain.request").touch()
         self.assertTrue(self.denied("Bash", command=prefix + "timeout 60s gh run watch 123"))
         self.assertTrue(self.denied("Bash", command="timeout 60s gh run watch 123"))
         self.assertFalse(self.denied("Bash", command="gh run view 123"))
 
     def test_result_event_required(self):
         self.hook("SessionStart")
-        G.save(self.run / "checkpoint.json", {"time": time.time(), "reason": "finished",
+        G.save(self.run_dir / "checkpoint.json", {"time": time.time(), "reason": "finished",
                                             "note": "offline fixture", "worktrees": G.inventory(self.root)})
         self.assertEqual(self.hook("Stop", background_tasks=[], session_crons=[]), {})
         monitor = BASE / "bin/appdev_monitor.py"
@@ -188,19 +188,19 @@ class GuardTests(unittest.TestCase):
                 events = [{"type": "system", "subtype": "init", "model": "fixture"}]
                 if result is not None:
                     events.append(result)
-                subprocess.run([sys.executable, str(monitor), "stream", str(self.run)],
+                subprocess.run([sys.executable, str(monitor), "stream", str(self.run_dir)],
                                input="".join(json.dumps(event) + "\n" for event in events),
                                text=True, capture_output=True, check=True,
                                env=dict(os.environ, APPDEV_COLOR="never"))
-                self.assertEqual(G.finalize(self.run, self.root, 0, 0), expected)
-                outcome = G.load(self.run / "outcome.json")
+                self.assertEqual(G.finalize(self.run_dir, self.root, 0, 0), expected)
+                outcome = G.load(self.run_dir / "outcome.json")
                 self.assertEqual(outcome["outcome"], "RECOVERY_REQUIRED" if expected else "CHECKPOINT_RECORDED")
                 if expected:
                     self.assertIn("missing or non-successful CLI result event", outcome["reasons"])
 
     def test_foreground_invocation_evidence(self):
         self.hook("SessionStart")
-        G.save(self.run / "checkpoint.json", {"time": time.time(), "reason": "finished",
+        G.save(self.run_dir / "checkpoint.json", {"time": time.time(), "reason": "finished",
                                             "note": "offline invocation fixture", "worktrees": G.inventory(self.root)})
         self.assertEqual(self.hook("Stop", background_tasks=[], session_crons=[]), {})
         monitor = BASE / "bin/appdev_monitor.py"
@@ -234,27 +234,27 @@ class GuardTests(unittest.TestCase):
         for description, events, expected in cases:
             with self.subTest(case=description):
                 events = events + [{"type": "result", "subtype": "success"}]
-                subprocess.run([sys.executable, str(monitor), "stream", str(self.run)],
+                subprocess.run([sys.executable, str(monitor), "stream", str(self.run_dir)],
                                input="".join(json.dumps(e) + "\n" for e in events),
                                text=True, capture_output=True, check=True,
                                env=dict(os.environ, APPDEV_COLOR="never"))
-                self.assertEqual(G.finalize(self.run, self.root, 0, 0), expected)
+                self.assertEqual(G.finalize(self.run_dir, self.root, 0, 0), expected)
                 if expected:
                     self.assertTrue(any("foreground invocation" in reason
-                                        for reason in G.load(self.run / "outcome.json")["reasons"]))
+                                        for reason in G.load(self.run_dir / "outcome.json")["reasons"]))
         # An absent protocol snapshot is not a successful new-run checkpoint.
-        progress = G.load(self.run / "progress.json")
+        progress = G.load(self.run_dir / "progress.json")
         progress.pop("invocation_evidence")
-        G.save(self.run / "progress.json", progress)
-        self.assertEqual(G.finalize(self.run, self.root, 0, 0), 3)
+        G.save(self.run_dir / "progress.json", progress)
+        self.assertEqual(G.finalize(self.run_dir, self.root, 0, 0), 3)
         # Explicit legacy compatibility: earlier runs did not require this field.
-        config = G.load(self.run / "config.json")
+        config = G.load(self.run_dir / "config.json")
         config.pop("invocation_evidence")
-        G.save(self.run / "config.json", config)
-        self.assertEqual(G.finalize(self.run, self.root, 0, 0), 0)
+        G.save(self.run_dir / "config.json", config)
+        self.assertEqual(G.finalize(self.run_dir, self.root, 0, 0), 0)
 
     def test_runtime_snapshot_integrity_and_protocol(self):
-        run = self.run.parent / "run.snapshot"
+        run = self.run_dir.parent / "run.snapshot"
         run.mkdir()
         meta = G.snapshot_runtime(run, BASE)
         self.assertEqual(meta["protocol"], 1)
@@ -284,7 +284,7 @@ class GuardTests(unittest.TestCase):
             G.verify_runtime(run)
 
     def test_checkpoint_admission_races_and_bounded_lock(self):
-        run = self.run.parent / "run.transaction"
+        run = self.run_dir.parent / "run.transaction"
         run.mkdir()
         G.snapshot_runtime(run, BASE)
         launcher = run / "runtime/bin/appdev"
