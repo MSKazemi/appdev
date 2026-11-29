@@ -80,7 +80,7 @@ class GuardTests(unittest.TestCase):
         self.assertEqual(self.hook("Stop", background_tasks=[{"id": "test"}])['decision'], "block")
         self.assertEqual(self.hook("Stop" )['decision'], "block")
         self.assertEqual(self.hook("Stop", background_tasks=[], session_crons=[]), {})
-        G.save(self.run / "progress.json", {"tasks": {}, "interrupted": False, "unparsed": 0})
+        G.save(self.run / "progress.json", {"tasks": {}, "interrupted": False, "unparsed": 0, "result": "success"})
         self.assertEqual(G.finalize(self.run, self.root, 0, 0), 0)
         self.assertEqual(G.load(self.run / "outcome.json")["outcome"], "CHECKPOINT_RECORDED")
         # A later tool call invalidates the terminal checkpoint, even if the status paths are unchanged.
@@ -97,7 +97,7 @@ class GuardTests(unittest.TestCase):
         # Even with a new checkpoint, cancellation is not green evidence.
         G.save(self.run / "checkpoint.json", {"time": time.time(), "reason": "drained", "note": "pending CI", "worktrees": G.inventory(self.root)})
         self.hook("Stop", background_tasks=[])
-        G.save(self.run / "progress.json", {"tasks": {}, "interrupted": True, "unparsed": 0})
+        G.save(self.run / "progress.json", {"tasks": {}, "interrupted": True, "unparsed": 0, "result": "success"})
         self.assertEqual(G.finalize(self.run, self.root, 0, 0), 3)
 
     def test_background_and_wrapped_ci_admission(self):
