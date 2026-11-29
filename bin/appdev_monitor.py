@@ -10,7 +10,7 @@ import sys
 import threading
 import time
 
-from appdev_agents import AgentRegistry
+from appdev_agents import AgentRegistry, lifecycle
 
 
 INTERRUPTED = {"stopped", "killed", "cancelled", "canceled"}
@@ -89,6 +89,92 @@ def format_logs():
     return 0
 
 
+REPORT_FILE = "final-report.md"
+# A followed run ends when it is finalized, superseded, or its launcher is gone.
+FOLLOW_END = {"FINALIZED", "HISTORICAL", "NOT_RUNNING"}
+FOLLOW_POLL = 0.5
+
+
+def last_lines(handle, count):
+    """Return the byte offset where the last `count` lines of an open file start."""
+    end = handle.seek(0, os.SEEK_END)
+    if count <= 0:
+        return end
+    pos, newlines = end, 0
+    handle.seek(max(0, end - 1))
+    trailing = handle.read(1) == b"\n"
+    while pos > 0:
+        size = min(65536, pos)
+        pos -= size
+        handle.seek(pos)
+        block = handle.read(size)
+        for i in range(len(block) - 1, -1, -1):
+            if block[i] == 10 and not (trailing and pos + i == end - 1):
+                newlines += 1
+                if newlines == count:
+                    return pos + i + 1
+    return 0
+
+
+def follow_logs(run, logfile, count, raw):
+    """Follow one run's log and stop once that run has ended."""
+    colored = False if raw else color_enabled()
+    out = sys.stdout.buffer
+    pending = b""
+
+    def emit(data):
+        nonlocal pending
+        if raw:
+            out.write(data)
+            out.flush()
+            return
+        pending += data
+        *complete, pending = pending.split(b"\n")
+        for line in complete:
+            out.write((present(line.decode("utf-8", errors="replace"), colored) + "\n").encode("utf-8"))
+        out.flush()
+
+    try:
+        with open(logfile, "rb") as handle:
+            handle.seek(last_lines(handle, count))
+            while True:
+                emit(handle.read())
+                life = lifecycle(run)
+                if life in FOLLOW_END:
+                    emit(handle.read())
+                    if pending and not raw:
+                        emit(b"\n")
+                    outcome = clean(obj(load_json(run / "outcome.json")).get("outcome"), 80)
+                    note = f"outcome {outcome} (not merge verification)" if outcome else "no outcome recorded; inspect appdev recover"
+                    print(f"appdev: run {run.name} is {life}; {note}. Stopped following.", file=sys.stderr, flush=True)
+                    return 0
+                time.sleep(FOLLOW_POLL)
+    except BrokenPipeError:
+        sys.stdout = open(os.devnull, "w")
+        return 0
+    except KeyboardInterrupt:
+        return 130
+
+
+def save_report(path, text):
+    """Keep the exact final report privately (0600), replacing any earlier one."""
+    try:
+        tmp = path.with_name(path.name + ".tmp")
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(text if text.endswith("\n") else text + "\n")
+        os.replace(tmp, path)
+    except OSError:
+        print("appdev: could not save the final report", file=sys.stderr, flush=True)
+
+
+def load_json(path):
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
 class Observer:
     def __init__(self):
         self.data = {"events": 0, "tool_calls": 0, "agent_requests": 0,
@@ -98,6 +184,9 @@ class Observer:
 
         self.registry = AgentRegistry()
         self.data["agent_registry"] = self.registry.data
+        # The full final report goes to a private file; the log keeps one short line.
+        self.last_brain_text = ""
+        self.final_report = None
         # Keep terminal evidence separate from the best-effort display registry.
         # Tool results can arrive before their request in replayed streams.
         self.invocation_ids = set()
@@ -186,6 +275,8 @@ class Observer:
                     message = clean(block.get("text"), 600)
                     if message:
                         lines.append((role, context + message))
+                        if not child:
+                            self.last_brain_text = message
                 elif block.get("type") == "tool_use":
                     d["tool_calls"] += 1
                     name = clean(block.get("name"), 80) or "unknown tool"
@@ -252,9 +343,16 @@ class Observer:
             if event.get("is_error") is True:
                 d["result"] += " (error reported)"
             lines.append(("RESULT", d["result"] + "; not merge verification"))
-            message = clean(event.get("result"), 1200)
+            report = event.get("result")
+            message = clean(report, 1200)
             if message:
-                lines.append(("RESULT", message))
+                self.final_report = report
+                shown = self.last_brain_text
+                if shown and message[:200] == shown[:200]:
+                    lines.append(("RESULT", f"Final report is the Brain message above; full text: {REPORT_FILE}"))
+                else:
+                    longer = len(clean(report, 1_000_000)) > len(message)
+                    lines.append(("RESULT", message + (f" ... (truncated; full text: {REPORT_FILE})" if longer else "")))
         return lines
 
 
@@ -317,6 +415,9 @@ def stream(run):
             if lines:
                 role, message = lines[-1]
                 observer.data["last_action"] = f"{role}: {message}"
+            if observer.final_report is not None:
+                save_report(run / REPORT_FILE, observer.final_report)
+                observer.final_report = None
             dirty = True
             urgent = event is not None and (event.get("type") == "result" or event.get("subtype") in URGENT_SUBTYPES)
             if urgent or time.monotonic() - last_write >= SNAPSHOT_INTERVAL:
@@ -373,6 +474,8 @@ def summary(run):
             elapsed = f' | observed elapsed={max(0, int(end - task["started"]))}s'
         print(f'  {task["status"]:10} {task["kind"]}: {task["description"]}' + (f' [{task["last_tool"]}]' if task["last_tool"] else "") + identity + elapsed)
     print("Last result: " + d["result"])
+    if (run / REPORT_FILE).is_file():
+        print(f"Final report: {run / REPORT_FILE}")
     print("Per-agent observations: appdev agents | appdev agents --watch")
     if d.get("interrupted"):
         print("Interrupted task events observed (not successful test evidence)")
@@ -384,6 +487,8 @@ def summary(run):
 if __name__ == "__main__":
     if sys.argv[1:] == ["format"]:
         sys.exit(format_logs())
+    if len(sys.argv) == 6 and sys.argv[1] == "follow" and sys.argv[5] in ("raw", "readable"):
+        sys.exit(follow_logs(Path(sys.argv[2]), Path(sys.argv[3]), int(sys.argv[4]), sys.argv[5] == "raw"))
     if len(sys.argv) != 3 or sys.argv[1] not in ("stream", "summary"):
-        sys.exit("usage: appdev_monitor.py stream|summary RUN_DIRECTORY | format")
+        sys.exit("usage: appdev_monitor.py stream|summary RUN_DIRECTORY | format | follow RUN LOG LINES raw|readable")
     sys.exit((stream if sys.argv[1] == "stream" else summary)(Path(sys.argv[2])))

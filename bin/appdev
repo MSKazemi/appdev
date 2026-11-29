@@ -290,8 +290,14 @@ case "$mode" in
       printf 'No log yet (older launcher, no events, or monitor unavailable).\n'
       exit 0
     fi
+    if (( follow )); then
+      # Follow the selected run only while it is active; stop once it ends.
+      command -v python3 >/dev/null && [[ -f "$monitor" ]] || die 'Python 3 and appdev_monitor.py are required to follow logs'
+      mode_name=readable
+      if (( raw )); then mode_name=raw; fi
+      APPDEV_COLOR="$color" exec python3 "$monitor" follow "$run" "$logfile" "$lines" "$mode_name"
+    fi
     tail_args=(-n "$lines")
-    if (( follow )); then tail_args+=(-f); fi
     if (( raw )); then
       # Raw bytes must bypass presentation and color, even when forced.
       exec tail "${tail_args[@]}" -- "$logfile"
@@ -339,14 +345,14 @@ case "$mode" in
     python3 -B "$guard" "$mode" "$run" "${@:2}"
     ;;
   start)
+    effort=${APPDEV_EFFORT:-high}
+    case $effort in low|medium|high|xhigh|max) ;; *) die 'APPDEV_EFFORT must be low, medium, high, xhigh or max' ;; esac
     flock -n 9 || die 'another appdev launcher is active for this local repository'
     prompt="$script_dir/../AUTONOMOUS_DEVELOPMENT_MASTER_PROMPT.md"
     [[ -s "$prompt" ]] || die "master prompt missing: $prompt"
     [[ -s "$monitor" ]] || die "monitor missing: $monitor"
     [[ -s "$agents" ]] || die "agent monitor missing: $agents"
     [[ -s "$script_dir/appdev_routing.py" ]] || die 'model routing module missing'
-    effort=${APPDEV_EFFORT:-high}
-    case $effort in low|medium|high|xhigh|max) ;; *) die 'APPDEV_EFFORT must be low, medium, high, xhigh or max' ;; esac
     [[ -s "$guard" ]] || die "guard missing: $guard"
     previous_rc=0
     previous=$(current_run) || previous_rc=$?

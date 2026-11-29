@@ -223,6 +223,33 @@ class MonitorSnapshotTests(unittest.TestCase):
                 self.assertEqual(proc.wait(timeout=10), 0)
             self.assertEqual(json.loads(progress.read_text())["events"], 6)  # final flush at EOF
 
+    def test_final_report_saved_privately_and_not_repeated(self):
+        script = Path(__file__).resolve().parents[1] / "bin" / "appdev_monitor.py"
+        report = "## Terminal report\n\n- issue #1: done\n- issue #2: blocked\n"
+        cases = [
+            (report, "Final report is the Brain message above; full text: final-report.md"),
+            ("Different summary\n" + "x" * 2000, "(truncated; full text: final-report.md)"),
+        ]
+        for result, expected in cases:
+            with self.subTest(expected=expected), tempfile.TemporaryDirectory() as temp:
+                run = Path(temp)
+                events = [{"type": "system", "subtype": "init", "model": "claude-sonnet-5-5"},
+                          assistant(None, "claude-sonnet-5-5", {"type": "text", "text": report}),
+                          {"type": "result", "subtype": "success", "result": result}]
+                data = "".join(json.dumps(e) + "\n" for e in events).encode()
+                done = subprocess.run([sys.executable, "-B", str(script), "stream", str(run)],
+                                      input=data, capture_output=True, timeout=20)
+                self.assertEqual(done.returncode, 0, done.stderr)
+                log = (run / "activity.log").read_text()
+                self.assertIn(expected, log)
+                self.assertEqual(log.count("issue #1: done"), 1)  # shown once, by the Brain line
+                saved = run / "final-report.md"
+                self.assertEqual(saved.read_text(), result if result.endswith("\n") else result + "\n")
+                self.assertEqual(saved.stat().st_mode & 0o777, 0o600)
+                summary = subprocess.run([sys.executable, "-B", str(script), "summary", str(run)],
+                                         capture_output=True, text=True, timeout=20)
+                self.assertIn("Final report: " + str(saved), summary.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()

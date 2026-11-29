@@ -426,9 +426,33 @@ finally:
     os.close(master)
     if p.poll() is None:
         p.kill(); p.wait()
-with subprocess.Popen(["bash", appdev, "logs", "--lines", "0", "--follow", "--color", "never"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True, env=env) as p:
+# A finished run is shown once; the viewer exits on its own instead of hanging.
+done = subprocess.run(["bash", appdev, "logs", "--lines", "1", "--follow", "--color", "never"], capture_output=True, timeout=10, env=env)
+assert done.returncode == 0 and done.stdout.count(b"\n") == 1, done
+assert b"Stopped following" in done.stderr and b"\x1b" not in done.stdout
+raw_done = subprocess.run(["bash", appdev, "logs", "--raw", "--lines", "1", "--follow"], capture_output=True, timeout=10, env=env)
+assert raw_done.returncode == 0 and raw_done.stdout.endswith(b"\n") and b"Stopped following" not in raw_done.stdout
+import contextlib, fcntl, pathlib
+run = pathlib.Path(logfile).parent
+state = run.parent
+
+@contextlib.contextmanager
+def active_run():
+    # A held run lock without an exit record makes the selected run look active.
+    (run / "exit-code").rename(run / "exit-code.hidden")
+    lock = open(state / "run.lock", "a")
+    fcntl.flock(lock, fcntl.LOCK_EX)
     try:
-        # Repeated appends tolerate startup timing; status must not wait on the viewer lock.
+        yield lock
+    finally:
+        with contextlib.suppress(ValueError, OSError):
+            fcntl.flock(lock, fcntl.LOCK_UN)
+        lock.close()
+        (run / "exit-code.hidden").rename(run / "exit-code")
+
+with active_run() as lock, subprocess.Popen(["bash", appdev, "logs", "--lines", "0", "--follow", "--color", "never"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True, env=env) as p:
+    try:
+        # Repeated appends tolerate startup timing.
         for _ in range(10):
             with open(logfile, "a") as f:
                 f.write("[12:00:00] [BRAIN] follow fixture\n")
@@ -437,15 +461,29 @@ with subprocess.Popen(["bash", appdev, "logs", "--lines", "0", "--follow", "--co
                 break
         else:
             raise AssertionError("follow viewer did not emit new activity")
+        time.sleep(1)
+        assert p.poll() is None, "viewer stopped while the run was active"
+        # Releasing the lock ends the run; the viewer must then stop by itself.
+        fcntl.flock(lock, fcntl.LOCK_UN)
+        assert p.wait(timeout=10) == 0
+        assert b"Stopped following" in p.stderr.read()
+    finally:
+        if p.poll() is None:
+            os.killpg(p.pid, signal.SIGKILL); p.wait()
+with active_run(), subprocess.Popen(["bash", appdev, "logs", "--lines", "0", "--follow"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True, env=env) as p:
+    try:
+        time.sleep(1)
+        # Status must not wait on the viewer; Ctrl+C stops only the viewer.
         status = subprocess.check_output(["bash", appdev, "status"], timeout=10)
-        assert status.startswith(b"NOT_RUNNING")
+        assert not status.startswith(b"NOT_RUNNING"), status[:80]
+        assert p.poll() is None
         os.killpg(p.pid, signal.SIGINT)
-        p.wait(timeout=10)
+        assert p.wait(timeout=10) == 130
     finally:
         if p.poll() is None:
             os.killpg(p.pid, signal.SIGKILL); p.wait()
 PYTEST
-printf 'PASS log line bounds, legacy logs, color policy, TTY auto and follow interruption\n'
+printf 'PASS log line bounds, legacy logs, color policy, TTY auto, run-aware follow and interruption\n'
 
 # Read-only agent lifecycle, exact correlation and historical viewer regressions.
 PYTHONDONTWRITEBYTECODE=1 python3 "$base/tests/test_appdev_agents.py"
