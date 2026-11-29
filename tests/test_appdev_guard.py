@@ -14,6 +14,11 @@ import time
 import unittest
 from unittest import mock
 
+# Fixture repositories must not inherit the developer's global Git config or
+# hooks (for example init.templateDir or core.hooksPath identity guards).
+os.environ["GIT_CONFIG_GLOBAL"] = os.devnull
+os.environ["GIT_CONFIG_NOSYSTEM"] = "1"
+
 BASE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(BASE / "bin"))
 LAUNCHER = BASE / "bin/appdev"

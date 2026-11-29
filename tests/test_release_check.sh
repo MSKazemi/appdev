@@ -1,5 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
+# Fixture repositories must not inherit the developer's global Git config or
+# hooks (for example init.templateDir or core.hooksPath identity guards).
+export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
 base=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
 w=$(mktemp -d)
 trap 'rm -rf "$w"' EXIT
