@@ -4,12 +4,16 @@ set -euo pipefail
 umask 077
 
 die() { printf 'appdev: %s\n' "$*" >&2; exit 1; }
-usage() { printf 'Usage: appdev check | start [1-6] [--publish] [--recover] | status [--github] | logs [--follow] [--raw] | stop | recover | test -- COMMAND [ARG...]\nStop requests a graceful drain; it does not kill processes.\n'; }
+usage() { printf 'Usage: appdev check | start [1-6] [--publish] [--recover] | status [--github] | logs [--follow] [--raw] [--lines N] [--color auto|always|never] | stop | recover | test -- COMMAND [ARG...]\nStop requests a graceful drain; it does not kill processes.\n'; }
 mode=${1:-help}
+color=${APPDEV_COLOR:-auto}
+valid_color() { [[ $1 == auto || $1 == always || $1 == never ]]; }
 case "$mode" in
   help|-h|--help) usage; exit 0 ;;
   start)
     slots=3; publication=local; recovery=0; count_seen=0
+    valid_color "$color" || die 'APPDEV_COLOR must be auto, always or never'
+    export APPDEV_COLOR="$color"
     for flag in "${@:2}"; do
       case "$flag" in
         [1-6]) (( count_seen == 0 )) || die 'duplicate developer count'; slots=$flag; count_seen=1 ;;
@@ -25,10 +29,26 @@ case "$mode" in
   check|stop|drain) [[ $# -eq 1 ]] || die 'unexpected arguments' ;;
   status) [[ $# -eq 1 || ( $# -eq 2 && $2 == --github ) ]] || die 'status accepts only --github' ;;
   logs)
-    follow=0; raw=0
-    for flag in "${@:2}"; do
-      case "$flag" in --follow) follow=1 ;; --raw) raw=1 ;; *) die 'logs accepts --follow and --raw' ;; esac
+    follow=0; raw=0; lines=40
+    shift
+    while (( $# )); do
+      case "$1" in
+        --follow) follow=1 ;;
+        --raw) raw=1 ;;
+        --lines)
+          [[ $# -ge 2 && $2 =~ ^[0-9]{1,5}$ ]] || die 'logs --lines requires an integer from 0 to 10000'
+          (( 10#$2 <= 10000 )) || die 'logs --lines requires an integer from 0 to 10000'
+          lines=$((10#$2)); shift ;;
+        --color)
+          [[ $# -ge 2 ]] && valid_color "$2" || die 'logs --color requires auto, always or never'
+          color=$2; shift ;;
+        *) die 'logs accepts --follow, --raw, --lines N and --color auto|always|never' ;;
+      esac
+      shift
     done
+    if (( ! raw )); then
+      valid_color "$color" || die 'APPDEV_COLOR must be auto, always or never'
+    fi
     ;;
   *) usage >&2; exit 1 ;;
 esac
@@ -132,7 +152,7 @@ case "$mode" in
     # Release locks before telemetry and optional network reads.
     exec 9>&- 8>&-
     if [[ -n "$run" ]]; then
-      printf 'Run: %s\n' "$run"
+      printf '\n=== Launcher / run ===\nRun: %s\n' "$run"
       if [[ -f "$run/slots" ]]; then printf 'Developer slots: '; cat "$run/slots"; fi
       if [[ -f "$run/exit-code" ]]; then
         printf 'Claude exit code: '; cat "$run/exit-code"
@@ -140,15 +160,18 @@ case "$mode" in
       if [[ -f "$run/monitor-exit-code" ]]; then
         printf 'Monitor exit code: '; cat "$run/monitor-exit-code"
       fi
+      printf '\n=== Guard / drain / recovery ===\n'
       if command -v python3 >/dev/null && [[ -f "$guard" ]]; then
         python3 "$guard" status "$run" || printf 'Guard status unavailable.\n'
       fi
+      printf '\n=== Workers / reported tasks ===\n'
       if command -v python3 >/dev/null && [[ -f "$monitor" ]]; then
         python3 "$monitor" summary "$run" || printf 'Telemetry summary unavailable.\n'
       else
         printf 'Telemetry summary unavailable.\n'
       fi
     fi
+    printf '\n=== Local tests / worktrees ===\n'
     if flock -n "$state/test.lock" true; then printf 'Local test admission lock: available\n'; else printf 'Local test admission lock: held or unavailable\n'; fi
     printf '\nLocal worktrees (not a worker count; first 12):\n' 
     git -C "$root" worktree list | sed -n '1,12p'
@@ -174,11 +197,14 @@ case "$mode" in
       printf 'No log yet (older launcher, no events, or monitor unavailable).\n'
       exit 0
     fi
-    if (( follow )); then
-      tail -n 40 -f -- "$logfile"
-    else
-      tail -n 40 -- "$logfile"
+    tail_args=(-n "$lines")
+    if (( follow )); then tail_args+=(-f); fi
+    if (( raw )); then
+      # Raw bytes must bypass presentation and color, even when forced.
+      exec tail "${tail_args[@]}" -- "$logfile"
     fi
+    command -v python3 >/dev/null && [[ -f "$monitor" ]] || die 'Python 3 and appdev_monitor.py are required for readable logs; use --raw for raw events'
+    tail "${tail_args[@]}" -- "$logfile" | APPDEV_COLOR="$color" python3 "$monitor" format
     ;;
   stop|drain)
     if flock -n 9; then

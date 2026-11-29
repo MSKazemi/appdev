@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
 """Best-effort local observation of Claude Code stream-json; never a quality gate."""
 import datetime as dt
+import hashlib
 import json
+import os
+import re
 from pathlib import Path
 import sys
 import time
@@ -29,6 +32,57 @@ def timestamp():
     return dt.datetime.now().astimezone().strftime("%H:%M:%S")
 
 
+def short_id(value):
+    # Hash identifiers rather than displaying arbitrary provider-supplied text.
+    if not isinstance(value, str) or not value:
+        return "unknown"
+    return hashlib.sha256(value.encode("utf-8", errors="replace")).hexdigest()[:8]
+
+
+def color_enabled():
+    mode = os.environ.get("APPDEV_COLOR", "auto") or "auto"
+    if mode not in {"auto", "always", "never"}:
+        raise ValueError("APPDEV_COLOR must be auto, always or never")
+    if mode == "never" or "NO_COLOR" in os.environ or os.environ.get("TERM") == "dumb":
+        return False
+    return mode == "always" or sys.stdout.isatty()
+
+
+def present(line, colored):
+    # Also sanitize older stored activity lines before writing to a terminal.
+    line = "".join(c if c.isprintable() else " " for c in line.rstrip("\r\n"))
+    match = re.fullmatch(r"\[(\d{2}:\d{2}:\d{2})\] \[([A-Z ]+)\] (.*)", line)
+    if not colored or not match:
+        return line
+    stamp, role, message = match.groups()
+    level, hue = "INFO", "36"
+    if role == "WORKER":
+        hue = "35"
+    elif role == "AGENT REQUEST":
+        hue = "34"
+    elif role == "TOOL ERROR" or (role == "TASK" and message.startswith("failed:")) or (role == "RESULT" and "error reported" in message):
+        level, hue = "ERROR", "31"
+    elif role == "STREAM" or (role == "TASK" and message.split(":", 1)[0] in INTERRUPTED):
+        level, hue = "WARN", "33"
+    elif role == "TASK" and message.startswith("completed:"):
+        level, hue = "OK", "32"
+    elif role in {"TASK", "RESULT"}:
+        hue = "90"
+    return f"\x1b[90m{stamp}\x1b[0m  \x1b[{hue}m{level:<5} {role:<13}\x1b[0m {message}"
+
+
+def format_logs():
+    colored = color_enabled()
+    try:
+        for line in sys.stdin.buffer:
+            print(present(line.decode("utf-8", errors="replace"), colored), flush=True)
+    except BrokenPipeError:
+        sys.stdout = open("/dev/null", "w")
+    except KeyboardInterrupt:
+        return 130
+    return 0
+
+
 class Observer:
     def __init__(self):
         self.data = {"events": 0, "tool_calls": 0, "agent_requests": 0,
@@ -53,6 +107,7 @@ class Observer:
             child = bool(event.get("parent_tool_use_id"))
             role = "WORKER" if child else "BRAIN"
             model = clean(msg.get("model"), 80)
+            context = f'call={short_id(event.get("parent_tool_use_id"))} observed={model or "not reported"} | ' if child else ""
             if model and child and model not in d["child_models"]:
                 d["child_models"].append(model)
             elif model and not child:
@@ -62,7 +117,7 @@ class Observer:
                 if block.get("type") == "text":
                     message = clean(block.get("text"), 600)
                     if message:
-                        lines.append((role, message))
+                        lines.append((role, context + message))
                 elif block.get("type") == "tool_use":
                     d["tool_calls"] += 1
                     name = clean(block.get("name"), 80) or "unknown tool"
@@ -71,14 +126,17 @@ class Observer:
                     if name in ("Agent", "Task"):
                         d["agent_requests"] += 1
                         requested = clean(args.get("model"), 80) or "default/unspecified"
-                        lines.append(("AGENT REQUEST", f"{desc or name}; requested model: {requested}"))
+                        call = short_id(block.get("id"))
+                        lines.append(("AGENT REQUEST", f"{desc or name}; requested model: {requested}; call={call}"))
                     else:
-                        lines.append((role, f"{name}: {desc}" if desc else name))
+                        lines.append((role, context + (f"{name}: {desc}" if desc else name)))
         elif kind == "user":
             for block in blocks(obj(event.get("message")).get("content")):
                 if obj(block).get("type") == "tool_result" and obj(block).get("is_error") is True:
                     d["tool_errors"] += 1
-                    lines.append(("TOOL ERROR", "Tool returned an error; see private raw log if needed"))
+                    parent = event.get("parent_tool_use_id")
+                    context = f"call={short_id(parent)} | " if parent else ""
+                    lines.append(("TOOL ERROR", context + "Tool returned an error; see private raw log if needed"))
         elif kind == "system" and subtype in ("task_started", "task_progress", "task_updated", "task_notification"):
             task_id = event.get("task_id")
             if not isinstance(task_id, str) or not task_id or event.get("ambient") is True:
@@ -90,6 +148,8 @@ class Observer:
                 return lines  # late event from a superseded run
             task = dict(old) if not run_id or run_id == prior or not prior else {}
             task["run_id"] = run_id or prior
+            previous = tuple(task.get(key) for key in ("status", "description", "kind", "last_tool"))
+            task["display_id"] = short_id(task_id)
             patch = obj(event.get("patch"))
             task["kind"] = clean(event.get("task_type"), 80) or task.get("kind", "unknown")
             if event.get("subagent_type") and task["kind"] == "unknown":
@@ -105,12 +165,19 @@ class Observer:
                 d["interrupted"] = True
             task["last_tool"] = clean(event.get("last_tool_name"), 80) or task.get("last_tool", "")
             task["updated"] = time.time()
+            if subtype == "task_started" and "started" not in task:
+                task["started"] = task["updated"]
             d["tasks"][task_id] = task
             # Bound retained terminal history, never discard active reported tasks.
             ended = sorted((k for k, v in d["tasks"].items() if v["status"] in TERMINAL), key=lambda k: d["tasks"][k]["updated"])
             for key in ended[:-20]:
                 del d["tasks"][key]
-            lines.append(("TASK", f'{task["status"]}: {task["description"]} ({task["kind"]})' + (f'; last tool: {task["last_tool"]}' if task["last_tool"] else "")))
+            current = tuple(task.get(key) for key in ("status", "description", "kind", "last_tool"))
+            # Keep raw events and snapshot updates, suppress only identical active progress display.
+            if subtype == "task_progress" and task["status"] not in TERMINAL and current == previous:
+                return lines
+            elapsed = f'; observed elapsed={max(0, int(task["updated"] - task["started"]))}s' if "started" in task and task["status"] in TERMINAL else ""
+            lines.append(("TASK", f'{task["status"]}: task={task["display_id"]} {task["description"]} ({task["kind"]})' + (f'; last tool: {task["last_tool"]}' if task["last_tool"] else "") + elapsed))
         elif kind == "result":
             d["result"] = clean(subtype, 80) or "reported"
             if event.get("is_error") is True:
@@ -124,6 +191,7 @@ class Observer:
 
 def stream(run):
     observer = Observer()
+    colored = color_enabled()
     # The launcher supplies a private per-run directory (umask 077).
     failed = False
     output = True
@@ -163,7 +231,7 @@ def stream(run):
                     human = None
             if output:
                 try:
-                    print(rendered, flush=True)
+                    print(present(rendered, colored), flush=True)
                 except (BrokenPipeError, OSError):
                     output = False  # keep draining Claude even if display disconnects
         try:
@@ -199,7 +267,12 @@ def summary(run):
     ended = [v for v in d["tasks"].values() if v["status"] in TERMINAL]
     print(f"Reported non-terminal tasks: {len(active)} | Recent terminal tasks retained: {len(ended)} (not a process count)")
     for task in sorted(active + sorted(ended, key=lambda x: x["updated"], reverse=True)[:3], key=lambda x: x["status"] in TERMINAL)[:12]:
-        print(f'  {task["status"]:10} {task["kind"]}: {task["description"]}' + (f' [{task["last_tool"]}]' if task["last_tool"] else ""))
+        identity = f' task={task["display_id"]}' if task.get("display_id") else ""
+        elapsed = ""
+        if "started" in task:
+            end = task["updated"] if task["status"] in TERMINAL else time.time()
+            elapsed = f' | observed elapsed={max(0, int(end - task["started"]))}s'
+        print(f'  {task["status"]:10} {task["kind"]}: {task["description"]}' + (f' [{task["last_tool"]}]' if task["last_tool"] else "") + identity + elapsed)
     print("Last result: " + d["result"])
     if d.get("interrupted"):
         print("Interrupted task events observed (not successful test evidence)")
@@ -209,6 +282,8 @@ def summary(run):
 
 
 if __name__ == "__main__":
+    if sys.argv[1:] == ["format"]:
+        sys.exit(format_logs())
     if len(sys.argv) != 3 or sys.argv[1] not in ("stream", "summary"):
-        sys.exit("usage: appdev_monitor.py stream|summary RUN_DIRECTORY")
+        sys.exit("usage: appdev_monitor.py stream|summary RUN_DIRECTORY | format")
     sys.exit((stream if sys.argv[1] == "stream" else summary)(Path(sys.argv[2])))

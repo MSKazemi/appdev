@@ -75,6 +75,7 @@ esac
 FAKE
 chmod +x "$work/fake/claude" "$work/fake/gh"
 export PATH="$work/fake:$PATH"
+export APPDEV_COLOR=never
 unset CLAUDE_CODE_OAUTH_TOKEN
 unset ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN ANTHROPIC_AWS_API_KEY ANTHROPIC_BASE_URL ANTHROPIC_PROFILE ANTHROPIC_FEDERATION_RULE_ID
 unset CLAUDE_CODE_USE_BEDROCK CLAUDE_CODE_USE_VERTEX CLAUDE_CODE_USE_FOUNDRY CLAUDE_CODE_USE_ANTHROPIC_AWS CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD
@@ -252,3 +253,99 @@ expect_fail bash "$appdev" stop
 exec 7>&-
 [[ $(bash "$appdev" status) == NOT_RUNNING* ]]
 printf 'PASS late drain and checkpoint requests are rejected during finalization\n'
+
+# Display modes preserve the stored plain log and exact raw bytes.
+mkdir "$work/presentation"
+cat > "$work/presentation-input" <<'EVENTS'
+{"type":"system","subtype":"init","model":"sonnet"}
+{"type":"assistant","message":{"model":"sonnet","content":[{"type":"tool_use","id":"call-a","name":"Agent","input":{"description":"Implement","model":"haiku","prompt":"PRIVATE_PAYLOAD"}}]}}
+{"type":"assistant","parent_tool_use_id":"call-a","message":{"model":"haiku","content":[{"type":"tool_use","name":"Read","input":{"description":"Read file\u001b[31m","command":"PRIVATE_PAYLOAD"}}]}}
+{"type":"assistant","parent_tool_use_id":"call-b","message":{"model":"sonnet","content":[{"type":"text","text":"Second worker"}]}}
+{"type":"system","subtype":"task_started","task_id":"one","description":"First worker"}
+{"type":"system","subtype":"task_progress","task_id":"one","last_tool_name":"Read"}
+{"type":"system","subtype":"task_progress","task_id":"one","last_tool_name":"Read"}
+{"type":"system","subtype":"task_notification","task_id":"one","status":"completed"}
+{"type":"user","parent_tool_use_id":"call-a","message":{"content":[{"type":"tool_result","is_error":true,"content":"PRIVATE_PAYLOAD"}]}}
+EVENTS
+(env -u NO_COLOR TERM=xterm APPDEV_COLOR=always python3 "$monitor" stream "$work/presentation" < "$work/presentation-input") > "$work/colored"
+cmp "$work/presentation-input" "$work/presentation/events.jsonl"
+python3 - "$work" <<'PYTEST'
+import json, hashlib, pathlib, sys
+p = pathlib.Path(sys.argv[1])
+plain = (p / "presentation/activity.log").read_text()
+colored = (p / "colored").read_text()
+progress = json.loads((p / "presentation/progress.json").read_text())
+a = hashlib.sha256(b"call-a").hexdigest()[:8]
+b = hashlib.sha256(b"call-b").hexdigest()[:8]
+assert f"call={a} observed=haiku" in plain and f"call={b} observed=sonnet" in plain
+assert f"requested model: haiku; call={a}" in plain
+assert plain.count("last tool: Read") == 2  # one progress and one completion
+assert "observed elapsed=" in plain and progress["events"] == 9
+assert "PRIVATE_PAYLOAD" not in plain and "\x1b" not in plain
+assert "\x1b" in colored and "ERROR" in colored and "OK" in colored
+PYTEST
+printf 'PASS worker context, repeated progress, colored output and exact private raw stream\n'
+cp "$work/presentation/activity.log" "$late_run/activity.log"
+cp "$work/presentation/events.jsonl" "$late_run/events.jsonl"
+[[ $(bash "$appdev" logs --lines 0) == '' ]]
+[[ $(bash "$appdev" logs --lines 1 --color never) == *'[TOOL ERROR]'* ]]
+[[ $(bash "$appdev" logs --lines 2 --color auto | wc -l) == 2 ]]
+[[ $(env -u NO_COLOR TERM=xterm bash "$appdev" logs --lines 1 --color always) == *$'\e['* ]]
+[[ $(NO_COLOR=1 TERM=xterm bash "$appdev" logs --lines 1 --color always) != *$'\e['* ]]
+[[ $(env -u NO_COLOR TERM=dumb bash "$appdev" logs --lines 1 --color always) != *$'\e['* ]]
+bash "$appdev" logs --raw --lines 10000 --color always > "$work/raw-view"
+cmp "$work/raw-view" "$late_run/events.jsonl"
+for invalid in -1 10001 999999999999999999 1.5 x; do expect_fail bash "$appdev" logs --lines "$invalid"; done
+expect_fail bash "$appdev" logs --lines
+expect_fail bash "$appdev" logs --color unknown
+# Legacy log lines may contain arbitrary text/control characters: never emit their control bytes.
+printf 'old log\033[31m\007\n' >> "$late_run/activity.log"
+[[ $(bash "$appdev" logs --lines 1) == 'old log [31m ' ]]
+# A PTY exercises actual auto-color; a process group exercises Ctrl+C in follow mode.
+python3 - "$appdev" "$late_run/activity.log" <<'PYTEST'
+import errno, os, pty, select, signal, subprocess, sys, time
+appdev, logfile = sys.argv[1:]
+env = dict(os.environ, APPDEV_COLOR="auto", TERM="xterm")
+env.pop("NO_COLOR", None)
+master, slave = pty.openpty()
+p = subprocess.Popen(["bash", appdev, "logs", "--lines", "3"], stdout=slave, stderr=slave, env=env)
+os.close(slave)
+output = b""
+try:
+    while True:
+        ready, _, _ = select.select([master], [], [], 10)
+        assert ready, "PTY viewer timed out"
+        try:
+            chunk = os.read(master, 8192)
+        except OSError as exc:
+            if exc.errno == errno.EIO:
+                break
+            raise
+        if not chunk:
+            break
+        output += chunk
+    assert p.wait(timeout=10) == 0 and b"\x1b[" in output
+finally:
+    os.close(master)
+    if p.poll() is None:
+        p.kill(); p.wait()
+with subprocess.Popen(["bash", appdev, "logs", "--lines", "0", "--follow", "--color", "never"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True, env=env) as p:
+    try:
+        # Repeated appends tolerate startup timing; status must not wait on the viewer lock.
+        for _ in range(10):
+            with open(logfile, "a") as f:
+                f.write("[12:00:00] [BRAIN] follow fixture\n")
+            if select.select([p.stdout], [], [], 0.3)[0]:
+                assert b"follow fixture" in p.stdout.readline()
+                break
+        else:
+            raise AssertionError("follow viewer did not emit new activity")
+        status = subprocess.check_output(["bash", appdev, "status"], timeout=10)
+        assert status.startswith(b"NOT_RUNNING")
+        os.killpg(p.pid, signal.SIGINT)
+        p.wait(timeout=10)
+    finally:
+        if p.poll() is None:
+            os.killpg(p.pid, signal.SIGKILL); p.wait()
+PYTEST
+printf 'PASS log line bounds, legacy logs, color policy, TTY auto and follow interruption\n'
