@@ -80,3 +80,17 @@ The subsequent implementation in [6b7fdd8](https://github.com/MSKazemi/aws-dev-p
 For the next disposable-target pilot, verify actual hook events, model assignment, concurrency, publication hold, test serialization, drain acknowledgement, no new claims, preserved changes, correct terminal evidence, and restart reconciliation. Keep raw logs private and retain existing target approval gates.
 
 **Current decision:** controlled alpha testing only. No production certification. The current master prompt and README take precedence over historical recommendations. Earlier detailed pilot records remain in Git history; do not infer confidentiality clearance from this summary.
+
+## Live acceptance procedure (issue #1)
+
+Run only on an explicitly authorized disposable GitHub repository with main, a real CI workflow, no production deployment or paid side effects, two small independent issues and a dependent third issue. Configure least-privilege Claude tool permissions and subscription/auth settings; never weaken target approval rules. Do not reuse a dirty or active real application as the test target.
+
+1. Update AppDev to the intended main commit; record the commit, target SHA, installed CLI version and preflight result. Run offline verification first.
+2. In the disposable target, invoke `appdev check`, then `appdev start 2` (default local mode). In another terminal inspect `appdev status` and the private readable log. Observe the actual SessionStart hook, requested and reported models, and overlapping worker activity rather than counting worktrees. Record the initial issue/PR and main state.
+3. Exercise two targeted test requests via the shared wrapper. Confirm serialization and release after a failed command. Confirm that no unapproved push, PR or board mutation occurs. A local-only pilot does not establish real write-mode behavior.
+4. While work is active, issue `appdev stop`. Verify acknowledgement, no new dispatch/claims, completion or a safe checkpoint of already admitted work, and preservation of dirty changes. Compare worktree refs and contents as appropriate; status metadata alone is not a backup.
+5. Where a real CI run is already pending on the authorized disposable target, verify that drain records it as pending instead of waiting indefinitely. Use read-only GitHub status. Never fabricate a green check or bypass human review.
+6. Verify final exit and outcome. `CHECKPOINT_RECORDED` is local evidence only; `RECOVERY_REQUIRED` is a valid conservative result for an interrupted or unverified run. If needed, inspect `appdev recover`, confirm previous writers have stopped, and only then run `appdev start 2 --recover`. Verify reconciliation without duplicate claims or discarded changes. A second stop must also finish or report recovery required truthfully.
+7. Record only redacted summaries, exact commits, observed events, before/after worktree evidence, test commands, pending CI state, actual blockers and final outcome in issue #1. Keep raw transcripts private. Do not close the issue until the live acceptance criteria are met.
+
+The release checker and fake-CLI suites do not replace this pilot. No live CLI or target operation was performed as part of this release preparation.

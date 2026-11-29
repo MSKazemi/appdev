@@ -7,11 +7,8 @@ Thanks for helping improve this experimental launcher. Start with the [README](R
 Use Linux with Bash, modern Git, Python 3 and util-linux flock. Offline tests substitute fake Claude and GitHub CLIs; no subscription, tokens, real agent execution, cloud infrastructure or target-repository access is necessary.
 
 ```bash
-bash -n bin/appdev
-bash -n tests/test_appdev.sh
-python3 -m py_compile bin/appdev_guard.py bin/appdev_monitor.py tests/test_appdev_guard.py
-bash tests/test_appdev.sh
-python3 tests/test_appdev_guard.py
+bash scripts/check-release.sh --offline
+bash tests/test_release_check.sh
 ```
 
 Keep dependencies minimal, preserve target approval rules and private runtime data, and avoid broad rewrites without evidence. Add regression tests for changes to admission, locking, publication, monitor, recovery and exit semantics. Separate simulated tests from real provider/CI observations. For a live test, use a disposable authorized target and do not publish or spend money without the applicable approval.

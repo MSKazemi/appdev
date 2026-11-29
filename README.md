@@ -172,11 +172,14 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for the offline development workflow and 
 
 ## Validation and status
 
-Run offline wrapper tests without a live Claude subscription or GitHub mutation:
+Run offline wrapper tests and the release-check regression suite without a live Claude subscription or GitHub mutation, from the AppDev checkout:
+
 ```bash
-bash ~/projects/aws-dev-pipeline/tests/test_appdev.sh
-python3 ~/projects/aws-dev-pipeline/tests/test_appdev_guard.py
+bash scripts/check-release.sh --offline
+bash tests/test_release_check.sh
 ```
+
+The same commands run in GitHub Actions. Maintainers preparing a public release should also run the opt-in full-history check and review the [publication gates](docs/PUBLIC_RELEASE_READINESS.md). The offline checker is not a live orchestration test.
 
 Issue #1 hardening: all 10 offline launcher regression groups and all 3 guard tests passed on Linux, including cross-worktree test serialization, failure release, dispatch denial after drain, publication hold, bounded CI watch, stale checkpoint and exit-zero interrupted/missing-checkpoint scenarios. These are local/simulated tests, not live Claude/GitHub acceptance. Ready for a controlled recovery pilot, not production-certified. Bash syntax and expanded offline tests passed for read-only preflight, invalid auth/version/provider/target and argument guards, command/model/cap/goal construction, duplicate launcher exclusion across linked worktrees, cooperative marker creation and idempotent drain, separate run records, exit-code propagation and prompt-repository self-target guard. These tests use a fake CLI; they do not prove Claude's real scheduling, permissions, model selection, compliance with drain or CI/merge behavior. First live pilot: a disposable authorized repository with multiple independent issues, existing CI and a stop request while work/CI is active. Verify that no new issues are claimed, current work is safely finished or checkpointed, and main remains healthy. Measure throughput and resource use. Then use real applications and scale cautiously.
 

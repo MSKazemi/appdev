@@ -40,3 +40,28 @@ The 24 commits reachable through the listed main history at baseline 470c098 wer
 The README and current readiness notes generalize target-specific live pilot details, preserving the engineering lessons. Existing commit history and issue #1 still contain historical pilot context. No history rewrite is authorized. The owner should review that context and commit metadata, confirm licensing rights, and run a maintained local full-history secret scan before making the repository public. If a sensitive item is found, rotate credentials as applicable and agree on history/issue remediation before changing visibility.
 
 This preparation adds a public-facing README, standard Apache-2.0 license text, contribution and security policies, ignore rules and a PR template. CI is a separate release-preparation change and requires verification. The repository is still private; live acceptance remains open in issue #1. No release tag or external publication is claimed.
+
+## Release blocker follow-up — 2026-11-29
+
+GitHub run [46206890329](https://github.com/MSKazemi/aws-dev-pipeline/actions/runs/46206890329) on commit a48dc9d failed twice. Both jobs have empty runner names and zero recorded steps; the second job has runner_id 0. No regression execution was observed. The first job's log download returned BlobNotFound, and the check-run annotation endpoint is unavailable to the connected tool. GitHub reports an annotation; inspect it in the UI or with an authenticated owner CLI. Root cause remains unverified (possible account, Actions policy or scheduling problem). A retry was requested once; do not keep retrying or change runtime code to hide this infrastructure failure.
+
+Owner diagnostic:
+
+```bash
+gh api repos/MSKazemi/aws-dev-pipeline/check-runs/141173302018/annotations --jq '.[] | {annotation_level,title,message}'
+```
+
+If GitHub reports an account payment or spending-limit issue, resolve it in account billing without committing to new spending automatically. If it reports policy restrictions, review Actions settings. After the specific cause is resolved, rerun the latest offline workflow and verify actual test execution.
+
+A local release checker now shares the offline verification commands with CI. The new checker and fixture suite were executed in an isolated Linux test directory: three fixture groups passed (both scan modes and redaction, fail-closed scan/test failures, clean main/matching fetched remote and shallow-clone rejection). These fixtures use a fake scanner and stub runtime tests; they validate checker control flow, not actual secret detection or live agent behavior. Tested script blob hashes: c7b5528fc74c5070354755583cee7447ffefec33 and 441f1563b722f3fbbc9bdfc3319fe6f7ad4ea809.
+
+Run this on the owner's trusted, full authenticated clone after installing a current trusted [Gitleaks CLI](https://github.com/gitleaks/gitleaks):
+
+```bash
+git fetch --prune --tags origin '+refs/heads/*:refs/remotes/origin/*'
+git pull --ff-only origin main
+bash tests/test_release_check.sh
+bash scripts/check-release.sh --release
+```
+
+The release check rejects shallow/dirty/different-branch/diverged checkouts, uses explicit built-in Gitleaks rules without repository suppression comments or local ignores, redacts output, scans all locally available refs with merge diffs plus an exported committed tree, then executes the existing offline suites. No raw report is written. Review results privately; a scanner exit failure or any candidate blocks the check. No real Gitleaks binary or authenticated clone was available in the execution environment, so a real full-history scan remains pending. Even a clean scan cannot establish absence of confidential IP or clear commit metadata, issue discussions, attachments, remote-only refs or hidden objects. The GitHub repository UI showed one branch and zero tags. Confirm all remaining ownership and disclosure gates in issue #2. No branch protection, visibility, live target, history, billing or credentials have been changed.

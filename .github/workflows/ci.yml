@@ -32,14 +32,8 @@ jobs:
           python3 --version
           flock --version
 
-      - name: Syntax checks
-        run: |
-          bash -n bin/appdev
-          bash -n tests/test_appdev.sh
-          python3 -m py_compile bin/appdev_guard.py bin/appdev_monitor.py tests/test_appdev_guard.py
+      - name: Offline launcher and guard verification
+        run: bash scripts/check-release.sh --offline
 
-      - name: Offline launcher tests
-        run: bash tests/test_appdev.sh
-
-      - name: Offline guard tests
-        run: python3 tests/test_appdev_guard.py
+      - name: Release checker regression tests
+        run: bash tests/test_release_check.sh
