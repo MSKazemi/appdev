@@ -9,6 +9,8 @@ from pathlib import Path
 import sys
 import time
 
+from appdev_agents import AgentRegistry
+
 
 INTERRUPTED = {"stopped", "killed", "cancelled", "canceled"}
 TERMINAL = INTERRUPTED | {"completed", "failed"}
@@ -90,7 +92,23 @@ class Observer:
                      "child_models": [], "tasks": {}, "last_activity": None,
                      "last_action": "Waiting for first event", "result": "not reported"}
 
+        self.registry = AgentRegistry()
+        self.data["agent_registry"] = self.registry.data
+
     def consume(self, event):
+        lines = self._consume(event)
+        # Additional display telemetry must never abort the original monitor or
+        # alter its task/termination evidence.
+        try:
+            self.registry.consume(event)
+        except Exception:
+            errors = self.registry.data.get("errors", 0) + 1
+            self.registry.data["errors"] = errors
+            if errors == 1:
+                lines.append(("STREAM", "Agent registry update failed; agent observations may be incomplete"))
+        return lines
+
+    def _consume(self, event):
         d = self.data
         d["events"] += 1
         d["last_activity"] = time.time()
@@ -274,6 +292,7 @@ def summary(run):
             elapsed = f' | observed elapsed={max(0, int(end - task["started"]))}s'
         print(f'  {task["status"]:10} {task["kind"]}: {task["description"]}' + (f' [{task["last_tool"]}]' if task["last_tool"] else "") + identity + elapsed)
     print("Last result: " + d["result"])
+    print("Per-agent observations: appdev agents | appdev agents --watch")
     if d.get("interrupted"):
         print("Interrupted task events observed (not successful test evidence)")
     if d["unparsed"]:

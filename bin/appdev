@@ -4,7 +4,7 @@ set -euo pipefail
 umask 077
 
 die() { printf 'appdev: %s\n' "$*" >&2; exit 1; }
-usage() { printf 'Usage: appdev check | start [1-6] [--publish] [--recover] | status [--github] | logs [--follow] [--raw] [--lines N] [--color auto|always|never] | stop | recover | test -- COMMAND [ARG...]\nStop requests a graceful drain; it does not kill processes.\n'; }
+usage() { printf 'Usage: appdev check | start [1-6] [--publish] [--recover] | status [--github] | agents [--watch|--follow] | logs [--follow] [--raw] [--lines N] [--color auto|always|never] | stop | recover | test -- COMMAND [ARG...]\nStop requests a graceful drain; it does not kill processes.\n'; }
 mode=${1:-help}
 color=${APPDEV_COLOR:-auto}
 valid_color() { [[ $1 == auto || $1 == always || $1 == never ]]; }
@@ -28,6 +28,14 @@ case "$mode" in
   checkpoint) [[ $# -eq 3 ]] || die 'checkpoint requires REASON NOTE' ;;
   check|stop|drain) [[ $# -eq 1 ]] || die 'unexpected arguments' ;;
   status) [[ $# -eq 1 || ( $# -eq 2 && $2 == --github ) ]] || die 'status accepts only --github' ;;
+  agent|agents)
+    mode=agents; watch_args=()
+    [[ $# -le 2 ]] || die 'agents accepts only --watch or --follow'
+    if [[ $# -eq 2 ]]; then
+      case "$2" in --watch|--follow) watch_args=(--watch) ;; *) die 'agents accepts only --watch or --follow' ;; esac
+    fi
+    valid_color "$color" || die 'APPDEV_COLOR must be auto, always or never'
+    ;;
   logs)
     follow=0; raw=0; lines=40
     shift
@@ -110,6 +118,7 @@ if [[ $mode == check || $mode == start ]]; then
 fi
 script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 monitor="$script_dir/appdev_monitor.py"
+agents="$script_dir/appdev_agents.py"
 guard="$script_dir/appdev_guard.py"
 state="$common/appdev"
 if [[ $mode == recover ]]; then
@@ -187,6 +196,14 @@ case "$mode" in
     fi
     printf 'Process and task reports are not proof of completed or merged work.\n'
     ;;
+  agents)
+    run=$(current_run) || run=''
+    # The viewer samples locks briefly; never retain the launcher's descriptors.
+    exec 9>&- 8>&-
+    [[ -n "$run" ]] || { printf 'No recorded run.\n'; exit 0; }
+    command -v python3 >/dev/null && [[ -f "$agents" ]] || die 'Python 3 and appdev_agents.py are required'
+    APPDEV_COLOR="$color" exec python3 "$agents" "$run" "${watch_args[@]}"
+    ;;
   logs)
     run=$(current_run) || run=''
     exec 9>&- 8>&-
@@ -235,6 +252,7 @@ case "$mode" in
     prompt="$script_dir/../AUTONOMOUS_DEVELOPMENT_MASTER_PROMPT.md"
     [[ -s "$prompt" ]] || die "master prompt missing: $prompt"
     [[ -s "$monitor" ]] || die "monitor missing: $monitor"
+    [[ -s "$agents" ]] || die "agent monitor missing: $agents"
     [[ -s "$guard" ]] || die "guard missing: $guard"
     previous=$(current_run) || previous=''
     if [[ -n "$previous" ]] && ! python3 -c 'import json,sys; from pathlib import Path; p=Path(sys.argv[1])/"outcome.json"; sys.exit(0 if p.is_file() and json.loads(p.read_text()).get("outcome")=="CHECKPOINT_RECORDED" else 1)' "$previous" 2>/dev/null; then
@@ -253,6 +271,8 @@ case "$mode" in
     export APPDEV_PUBLICATION_MODE="$publication"
     export CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1
     export CLAUDE_CODE_DISABLE_AGENT_VIEW=1
+    # Request optional observation events on supporting Claude Code versions.
+    export CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS=1
     # Release the transition lock before starting Claude so stop/status can run.
     flock -u 8
     exec 8>&-

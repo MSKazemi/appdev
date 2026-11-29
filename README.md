@@ -109,6 +109,21 @@ Each newly launched run stores `activity.log` (bounded readable lines), `events.
 
 Stop is a graceful drain request: it writes a per-run marker without killing anything. The guard rejects new native Agent/Task dispatches and unbounded CI watches; the Brain acknowledges and checkpoints existing work. Status reports the guard, drain acknowledgment, local test lock, and final outcome. Once Claude and the monitor exit, the launcher closes new drain, acknowledgement and checkpoint admission under the transition lock before calculating its final outcome. `FINALIZING` means the outcome is being recorded; `FINALIZED` with the launcher lock still held means the outcome exists but the lock has not yet been released. A repeated earlier drain remains idempotent; a first late stop is rejected. Inspect surviving processes if the lock does not clear. Pending external CI can be reconciled after restart. A CLI exit code of zero is not success by itself: finalization also requires an observed successful CLI result event. A missing result or a result reporting an error requires recovery. `CHECKPOINT_RECORDED` is local checkpoint evidence, not proof of merges. `RECOVERY_REQUIRED` (launcher exit 3 if CLI and monitor succeeded) means terminal evidence is missing, stale or incomplete. Older runs without outcome metadata are unverified.
 
+### Agent activity and occupancy
+
+From a target application checkout (no additional model or network calls):
+
+```bash
+../aws-dev-pipeline/bin/appdev agents
+../aws-dev-pipeline/bin/appdev agents --watch
+# --follow is an alias for --watch; refreshes every two seconds.
+APPDEV_COLOR=never ../aws-dev-pipeline/bin/appdev agents
+```
+
+The viewer separates the Brain, observed Agent/Task invocations, and unlinked native agent tasks. It shows reported/observed model versus requested model, dispatch description, last tool/phase and receipt age. Configured slots are not a pool of running agents. `ACTIVE` means recent execution/response evidence; `WAITING` means an outstanding tool result (the tool may be executing), a reported task wait or API backoff; `STARTING` is a request/queued observation. `IDLE` requires an explicit idle report, not silence. `UNKNOWN` includes nonterminal observations older than 120 seconds or from an ended run. Tool returns and terminal task events are reported evidence, not acceptance or merge verification. Counts are observed invocation states, not actual process counts; unlinked tasks are not additive. The unobserved configured cap remainder is not verified idle capacity.
+
+New runs request optional Claude session-state events and maintain a separate observation registry in the existing private progress snapshot. No new hooks, permissions, processes, model calls or scheduling decisions are introduced. A task is joined to a call only by explicit identifiers; unavailable events on older CLI versions/older runs produce partial observations. Legacy progress snapshots expose reported agent tasks without inventing model or call identities. Waiting for the test lock or remote CI cannot yet be reliably attributed to a particular worker unless the relevant event explicitly reports it. The watcher follows one selected run, samples locks briefly, and exits when the run finishes or is superseded; Ctrl+C only stops the viewer. Run `appdev status` for the controller outcome. See the [Claude Code stream event reference](https://code.claude.com/docs/en/agent-sdk/typescript) for version-dependent fields.
+
 ### Recover interrupted work
 
 From the target checkout:

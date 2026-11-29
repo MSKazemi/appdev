@@ -148,6 +148,9 @@ snapshot=$(bash "$appdev" status --github)
 if grep -q 'SECRET_' "$run1/activity.log"; then echo 'raw payload leaked into activity log' >&2; exit 1; fi
 [[ $(stat -c %a "$run1/events.jsonl") == 600 ]]
 [[ $(stat -c %a "$run1/progress.json") == 600 ]]
+agent_snapshot=$(bash "$appdev" agents)
+[[ $agent_snapshot == *'Configured subagent cap: 5'* && $agent_snapshot == *'Observed invocation states'* && $agent_snapshot == *'claude-haiku-test'* ]]
+[[ $agent_snapshot == *'Unlinked agent task observations: 1'* ]]
 printf 'PASS readable logs, observed worker status, private raw stream and optional GitHub snapshot\n'
 expect_fail bash "$appdev" start 2
 (cd "$work/linked"; expect_fail bash "$appdev" start 1)
@@ -160,6 +163,9 @@ wait "$pid"; pid=''
 [[ $(cat "$run1/exit-code") == 0 && $(cat "$run1/monitor-exit-code") == 0 ]]
 [[ $(bash "$appdev" status) == NOT_RUNNING*'Outcome: CHECKPOINT_RECORDED'*'Reported non-terminal tasks: 0'* ]]
 [[ $(bash "$appdev" logs) == *'fake worker completed drain'* ]]
+[[ $(timeout 5s bash "$appdev" agents --watch) == *'NOT_RUNNING'* ]]
+[[ $(timeout 5s bash "$appdev" agent --follow) == *'NOT_RUNNING'* ]]
+expect_fail bash "$appdev" agents --unknown
 printf 'PASS cooperative stop and exit recording\n'
 FAKE_EXIT=17 bash "$appdev" start 1 > "$work/second.log" 2>&1 & pid=$!
 for ((i=0;i<200;i++)); do
@@ -349,3 +355,6 @@ with subprocess.Popen(["bash", appdev, "logs", "--lines", "0", "--follow", "--co
             os.killpg(p.pid, signal.SIGKILL); p.wait()
 PYTEST
 printf 'PASS log line bounds, legacy logs, color policy, TTY auto and follow interruption\n'
+
+# Read-only agent lifecycle, exact correlation and historical viewer regressions.
+PYTHONDONTWRITEBYTECODE=1 python3 "$base/tests/test_appdev_agents.py"
