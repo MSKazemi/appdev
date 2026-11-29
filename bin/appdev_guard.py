@@ -76,7 +76,8 @@ def configure(run, launcher, root, publication):
     if any("error" in row for row in before):
         raise ValueError("worktree inventory incomplete; inspect appdev recover")
     save(run / "before.json", {"worktrees": before})
-    save(run / "config.json", {"root": str(root), "publication": publication, "routing_policy": POLICY})
+    save(run / "config.json", {"root": str(root), "publication": publication,
+                               "routing_policy": POLICY, "invocation_evidence": 1})
     command = shlex.join([sys.executable, str(Path(__file__).resolve()), "hook", str(run), str(launcher)])
     hooks = {event: [{"hooks": [{"type": "command", "command": command, "timeout": 15}]}]
              for event in ("SessionStart", "PreToolUse", "Stop")}
@@ -277,6 +278,19 @@ def finalize(run, root, rc, monitor_rc):
     tasks = progress.get("tasks")
     if not isinstance(tasks, dict) or any(t.get("status") not in TERMINAL for t in tasks.values()) or progress.get("unparsed", 0):
         reasons.append("task telemetry missing, incomplete, or non-terminal")
+    # Only new runs require this protocol; older sessions lack the evidence.
+    # Do not use the advisory AgentRegistry state as a finalization authority.
+    if load(run / "config.json").get("invocation_evidence") == 1:
+        evidence = progress.get("invocation_evidence")
+        if not isinstance(evidence, dict) or evidence.get("version") != 1:
+            reasons.append("foreground invocation evidence missing or unsupported")
+        else:
+            observed, returned, unresolved = (evidence.get(k) for k in ("observed", "returned", "unresolved"))
+            if (any(type(n) is not int or n < 0 for n in (observed, returned, unresolved))
+                    or observed != returned + unresolved or evidence.get("ambiguous") is not False):
+                reasons.append("foreground invocation evidence incomplete or ambiguous")
+            elif unresolved:
+                reasons.append(f"{unresolved} foreground invocation(s) missing a matched tool result")
     if progress.get("interrupted"):
         reasons.append("interrupted task events observed; reconcile tests/workers")
     if progress.get("result") != "success":

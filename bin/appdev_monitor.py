@@ -94,8 +94,54 @@ class Observer:
 
         self.registry = AgentRegistry()
         self.data["agent_registry"] = self.registry.data
+        # Keep terminal evidence separate from the best-effort display registry.
+        # Tool results can arrive before their request in replayed streams.
+        self.invocation_ids = set()
+        self.pending_invocations = set()
+        self.returned_tool_ids = set()
+        self.data["invocation_evidence"] = {
+            "version": 1, "observed": 0, "returned": 0, "unresolved": 0, "ambiguous": False,
+        }
+
+    def observe_invocation(self, key):
+        evidence = self.data["invocation_evidence"]
+        if not isinstance(key, str) or not key:
+            evidence["ambiguous"] = True
+            return
+        if key not in self.invocation_ids:
+            self.invocation_ids.add(key)
+            if key not in self.returned_tool_ids:
+                self.pending_invocations.add(key)
+
+    def invocation_event(self, event):
+        # Exact Agent/Task tool IDs and child assistant parent IDs establish
+        # that a foreground invocation was requested/observed, not that it ran.
+        # A matched tool result (including denial/error) resolves that request,
+        # not its acceptance. Task interruption evidence remains independent.
+        kind = event.get("type")
+        message = obj(event.get("message"))
+        if kind == "assistant":
+            parent = event.get("parent_tool_use_id")
+            if parent:
+                self.observe_invocation(parent)
+            for block in blocks(message.get("content")):
+                block = obj(block)
+                if block.get("type") == "tool_use" and block.get("name") in ("Agent", "Task"):
+                    self.observe_invocation(block.get("id"))
+        elif kind == "user":
+            for block in blocks(message.get("content")):
+                block = obj(block)
+                key = block.get("tool_use_id")
+                if block.get("type") == "tool_result" and isinstance(key, str) and key:
+                    self.returned_tool_ids.add(key)
+                    self.pending_invocations.discard(key)
+        evidence = self.data["invocation_evidence"]
+        evidence["observed"] = len(self.invocation_ids)
+        evidence["unresolved"] = len(self.pending_invocations)
+        evidence["returned"] = evidence["observed"] - evidence["unresolved"]
 
     def consume(self, event):
+        self.invocation_event(event)
         lines = self._consume(event)
         # Additional display telemetry must never abort the original monitor or
         # alter its task/termination evidence.

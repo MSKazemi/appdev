@@ -102,7 +102,9 @@ class GuardTests(unittest.TestCase):
         self.assertEqual(self.hook("Stop", background_tasks=[{"id": "test"}])['decision'], "block")
         self.assertEqual(self.hook("Stop" )['decision'], "block")
         self.assertEqual(self.hook("Stop", background_tasks=[], session_crons=[]), {})
-        G.save(self.run / "progress.json", {"tasks": {}, "interrupted": False, "unparsed": 0, "result": "success"})
+        G.save(self.run / "progress.json", {"tasks": {}, "interrupted": False, "unparsed": 0, "result": "success",
+                                            "invocation_evidence": {"version": 1, "observed": 0, "returned": 0,
+                                                                    "unresolved": 0, "ambiguous": False}})
         self.assertEqual(G.finalize(self.run, self.root, 0, 0), 0)
         self.assertEqual(G.load(self.run / "outcome.json")["outcome"], "CHECKPOINT_RECORDED")
         # A later tool call invalidates the terminal checkpoint, even if the status paths are unchanged.
@@ -165,6 +167,61 @@ class GuardTests(unittest.TestCase):
                 self.assertEqual(outcome["outcome"], "RECOVERY_REQUIRED" if expected else "CHECKPOINT_RECORDED")
                 if expected:
                     self.assertIn("missing or non-successful CLI result event", outcome["reasons"])
+
+    def test_foreground_invocation_evidence(self):
+        self.hook("SessionStart")
+        G.save(self.run / "checkpoint.json", {"time": time.time(), "reason": "finished",
+                                            "note": "offline invocation fixture", "worktrees": G.inventory(self.root)})
+        self.assertEqual(self.hook("Stop", background_tasks=[], session_crons=[]), {})
+        monitor = BASE / "bin/appdev_monitor.py"
+
+        def request(key, name="Agent"):
+            block = {"type": "tool_use", "name": name, "input": {}}
+            if key is not None:
+                block["id"] = key
+            return {"type": "assistant", "message": {"content": [block]}}
+
+        def reply(key, error=False):
+            return {"type": "user", "message": {"content": [
+                {"type": "tool_result", "tool_use_id": key, "is_error": error}]}}
+
+        def child(key):
+            return {"type": "assistant", "parent_tool_use_id": key, "message": {"content": []}}
+
+        cases = [
+            ("no invocations", [], 0),
+            ("unresolved Agent", [request("a")], 3),
+            ("unresolved Task", [request("a", "Task")], 3),
+            ("child observed without return", [child("a")], 3),
+            ("unrelated result", [request("a"), reply("b")], 3),
+            ("ambiguous ID", [request(None), reply("a")], 3),
+            ("matched result", [request("a"), child("a"), reply("a")], 0),
+            ("rejected request", [request("a"), reply("a", True)], 0),
+            ("duplicate events", [request("a"), reply("a"), request("a"), reply("a")], 0),
+            ("out of order", [reply("a"), child("a"), request("a")], 0),
+            ("one of two unresolved", [request("a"), request("b"), reply("a")], 3),
+        ]
+        for description, events, expected in cases:
+            with self.subTest(case=description):
+                events = events + [{"type": "result", "subtype": "success"}]
+                subprocess.run([sys.executable, str(monitor), "stream", str(self.run)],
+                               input="".join(json.dumps(e) + "\n" for e in events),
+                               text=True, capture_output=True, check=True,
+                               env=dict(os.environ, APPDEV_COLOR="never"))
+                self.assertEqual(G.finalize(self.run, self.root, 0, 0), expected)
+                if expected:
+                    self.assertTrue(any("foreground invocation" in reason
+                                        for reason in G.load(self.run / "outcome.json")["reasons"]))
+        # An absent protocol snapshot is not a successful new-run checkpoint.
+        progress = G.load(self.run / "progress.json")
+        progress.pop("invocation_evidence")
+        G.save(self.run / "progress.json", progress)
+        self.assertEqual(G.finalize(self.run, self.root, 0, 0), 3)
+        # Explicit legacy compatibility: earlier runs did not require this field.
+        config = G.load(self.run / "config.json")
+        config.pop("invocation_evidence")
+        G.save(self.run / "config.json", config)
+        self.assertEqual(G.finalize(self.run, self.root, 0, 0), 0)
 
     def test_cross_worktree_lock(self):
         sentinel = Path(self.temp.name) / "busy"

@@ -37,7 +37,7 @@ run_hook() {
 printf '%s' '{"hook_event_name":"SessionStart"}' | run_hook SessionStart >/dev/null
 
 printf '%s\n' "$APPDEV_MAX_DEVELOPERS" > "$APPDEV_DRAIN_FILE.slots"
-printf '%s\n' '{"type":"system","subtype":"init","model":"claude-sonnet-test"}' '{"type":"assistant","message":{"model":"claude-sonnet-test","content":[{"type":"tool_use","name":"Agent","input":{"description":"Implement issue 1","model":"haiku","prompt":"SECRET_PROMPT"}}]}}' '{"type":"system","subtype":"task_started","task_id":"worker1","task_type":"local_agent","description":"Implement issue 1"}' '{"type":"assistant","parent_tool_use_id":"agent1","message":{"model":"claude-haiku-test","content":[{"type":"tool_use","name":"Bash","input":{"description":"Run targeted tests","command":"SECRET_COMMAND"}}]}}' '{"type":"user","message":{"content":[{"type":"tool_result","content":"SECRET_RESULT"}]}}'
+printf '%s\n' '{"type":"system","subtype":"init","model":"claude-sonnet-test"}' '{"type":"assistant","message":{"model":"claude-sonnet-test","content":[{"type":"tool_use","id":"agent1","name":"Agent","input":{"description":"Implement issue 1","model":"haiku","prompt":"SECRET_PROMPT"}}]}}' '{"type":"system","subtype":"task_started","task_id":"worker1","task_type":"local_agent","description":"Implement issue 1"}' '{"type":"assistant","parent_tool_use_id":"agent1","message":{"model":"claude-haiku-test","content":[{"type":"tool_use","name":"Bash","input":{"description":"Run targeted tests","command":"SECRET_COMMAND"}}]}}' '{"type":"user","message":{"content":[{"type":"tool_result","content":"SECRET_RESULT"}]}}'
 : > "$APPDEV_DRAIN_FILE.ready"
 for ((i=0;i<200;i++)); do
   if [[ -f "$APPDEV_DRAIN_FILE" ]]; then
@@ -54,7 +54,7 @@ for ((i=0;i<200;i++)); do
     "$APPDEV_LAUNCHER" checkpoint drained 'Fake CI pending; worker changes preserved.' >&2
     stop_result=$(printf '%s' '{"hook_event_name":"Stop","background_tasks":[],"session_crons":[]}' | run_hook Stop)
     [[ $stop_result == '{}' ]]
-    printf '%s\n' '{"type":"system","subtype":"task_notification","task_id":"worker1","status":"completed"}' '{"type":"result","subtype":"success","result":"fake worker completed drain"}'
+    printf '%s\n' '{"type":"system","subtype":"task_notification","task_id":"worker1","status":"completed"}' '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"agent1","is_error":false}]}}' '{"type":"result","subtype":"success","result":"fake worker completed drain"}'
     exit "${FAKE_EXIT:-0}"
   fi
   sleep 0.05
