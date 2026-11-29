@@ -5,6 +5,8 @@ Notable changes to AppDev. The project is an experimental alpha; versions follow
 ## [Unreleased]
 
 ### Changed
+- The Brain session no longer inherits the operator's user-level Claude Code setup. It runs with `--setting-sources project,local --strict-mcp-config`, so user settings, `~/.claude/CLAUDE.md`, user plugins, user hooks and MCP servers are not loaded; the target's project/local settings and the run's session hooks still apply. On one measured workstation this cut the session from 153 tools, 16 MCP servers and 20 plugins to 25 tools, no MCP servers and managed plugins only. **Migration:** move Claude permission rules for a target from user scope into its `.claude/settings.json` or `.claude/settings.local.json`.
+- Reasoning effort is now explicit: `APPDEV_EFFORT` (default `high`), validated before launch, instead of whatever the operator's user settings selected.
 - The repository is renamed from `MSKazemi/aws-dev-pipeline` to `MSKazemi/appdev`. GitHub redirects the old URLs; update existing clones with `git remote set-url origin git@github.com:MSKazemi/appdev.git`. The self-target preflight refuses both names.
 
 ### Removed

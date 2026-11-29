@@ -345,6 +345,8 @@ case "$mode" in
     [[ -s "$monitor" ]] || die "monitor missing: $monitor"
     [[ -s "$agents" ]] || die "agent monitor missing: $agents"
     [[ -s "$script_dir/appdev_routing.py" ]] || die 'model routing module missing'
+    effort=${APPDEV_EFFORT:-high}
+    case $effort in low|medium|high|xhigh|max) ;; *) die 'APPDEV_EFFORT must be low, medium, high, xhigh or max' ;; esac
     [[ -s "$guard" ]] || die "guard missing: $guard"
     previous_rc=0
     previous=$(current_run) || previous_rc=$?
@@ -413,7 +415,11 @@ case "$mode" in
     export CLAUDE_CODE_SUBAGENT_MODEL_FORCE=0
     printf 'Private logs: %s/activity.log and events.jsonl\n' "$run" >&2
     set +e
-    claude -p --model sonnet --permission-mode dontAsk --settings "$run/settings.json" \
+    # Load only the target's project/local settings plus this run's settings:
+    # the operator's user plugins, MCP servers, hooks and CLAUDE.md stay out
+    # of the unattended session. Git-level hooks still apply to commits.
+    claude -p --model sonnet --effort "$effort" --permission-mode dontAsk \
+      --setting-sources project,local --strict-mcp-config --settings "$run/settings.json" \
       --append-system-prompt-file "$prompt" \
       --append-subagent-system-prompt "Work only on the Brain's assigned task in its verified worktree. Do not claim issues, change project status, publish PRs, merge, deploy, alter policy or spend resources. Use foreground commands only and use $APPDEV_LAUNCHER test -- COMMAND for every local test. Do not start a full suite unless target policy requires it and Brain assigned it. Report exact scope, SHA, checks, failures, uncommitted changes and limitations; do not spawn nested agents." \
       --output-format stream-json --verbose "$goal" | python3 "$monitor" stream "$run"

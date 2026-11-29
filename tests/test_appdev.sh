@@ -113,6 +113,8 @@ FAKE_REPO=other/repo expect_fail bash "$appdev" check
 FAKE_BRANCH=develop expect_fail bash "$appdev" check
 FAKE_PERMISSION=READ expect_fail bash "$appdev" check
 FAKE_VERSION=2.1.260 expect_fail bash "$appdev" check
+out=$(APPDEV_EFFORT=extreme bash "$appdev" start 1 2>&1) && { printf 'invalid effort accepted\n' >&2; exit 1; }
+[[ $out == *'APPDEV_EFFORT must be'* ]]
 ANTHROPIC_AUTH_TOKEN=fake expect_fail bash "$appdev" check
 CLAUDE_CODE_USE_BEDROCK=1 expect_fail bash "$appdev" check
 git remote set-url --push origin https://github.com/example/other.git
@@ -148,6 +150,11 @@ grep -Fq "$run1/runtime/bin/appdev" "$run1/drain.request.args"
 grep -Fxq -- '--permission-mode' "$run1/drain.request.args"
 grep -Fxq -- 'dontAsk' "$run1/drain.request.args"
 grep -Fxq -- '--append-subagent-system-prompt' "$run1/drain.request.args"
+grep -Fxq -- '--setting-sources' "$run1/drain.request.args"
+grep -Fxq -- 'project,local' "$run1/drain.request.args"
+grep -Fxq -- '--strict-mcp-config' "$run1/drain.request.args"
+grep -Fxq -- '--effort' "$run1/drain.request.args"
+grep -Fxq -- 'high' "$run1/drain.request.args"
 grep -Fq -- '/goal Execute the existing eligible' "$run1/drain.request.args"
 [[ $(bash "$appdev" status) == RUNNING* ]]
 for ((i=0;i<200;i++)); do
