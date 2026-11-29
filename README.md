@@ -64,7 +64,7 @@ Run the read-only preflight from the application checkout (start repeats it):
 ```
 Expect `PREFLIGHT_OK` for the intended repository. This checks local prerequisites, reported authentication, remote identity, default branch and write role; it does not verify actual subscription billing, token write scopes, Projects V2 permissions, branch rules or CI. If needed, log in with `claude auth login` and `gh auth login`; the owner can grant the required GitHub project scope via `gh auth refresh -s project` when authorized. Configure and verify scoped Claude permissions once in a trusted interactive session (`/permissions`).
 
-**First run:** use a disposable authorized target with real GitHub CI, project, two independent issues and a dependency. Start with two slots and test graceful drain before unattended real-repository use. See the [final readiness review and pilot checklist](docs/FINAL_READINESS_REVIEW.md).
+**First run:** use a disposable authorized target with real GitHub CI, project, two independent issues and a dependency. Start with two slots and test graceful drain before unattended real-repository use. Follow the [first live pilot checklist](#first-live-pilot-checklist).
 
 Optionally use tmux to keep the foreground session alive across SSH disconnects:
 ```bash
@@ -214,17 +214,29 @@ The launcher uses session-specific `--settings` with command hooks, without modi
 | [CHANGELOG.md](CHANGELOG.md) | Notable changes |
 | [tests/test_appdev.sh](tests/test_appdev.sh) | Offline launcher regression tests |
 | [tests/test_appdev_guard.py](tests/test_appdev_guard.py) | Cross-worktree lock and guard regression tests |
-| [FINAL_READINESS_REVIEW.md](docs/FINAL_READINESS_REVIEW.md) | Tested readiness, known limitations and first live pilot |
 | [ENTERPRISE_STAGED_TESTING.md](docs/ENTERPRISE_STAGED_TESTING.md) | Test tiers, CI sharding, risk gates and measurement |
 | [Agent team architecture](docs/AGENT_TEAM_ARCHITECTURE.md) | Extended roles and optional team design |
 | [Development and merge workflow](docs/DEVELOPMENT_AND_MERGE_WORKFLOW.md) | Issue/PR quality gates and [native GitHub integration contract](docs/DEVELOPMENT_AND_MERGE_WORKFLOW.md#native-github-integration-contract) |
 | [Cost-aware model routing](docs/COST_AWARE_MODEL_ROUTING.md) | Haiku-first routing and advisor research |
 | [AWS setup](docs/AWS_SETUP_AND_CONTINUOUS_OPERATION.md) | Optional future recovery infrastructure |
-| [Claude Code capability audit](docs/CLAUDE_CODE_CAPABILITY_AND_EFFICIENCY_AUDIT.md) | Optional advanced research |
 
 ## Contributing and license
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for the offline development workflow and [SECURITY.md](SECURITY.md) for vulnerability reporting and limitations. The prepared release uses the [Apache License 2.0](LICENSE), subject to maintainer confirmation of licensing rights before public distribution. AppDev is an independent project, not affiliated with or endorsed by Anthropic, GitHub or AWS. Their services and CLI terms apply independently.
+
+## First live pilot checklist
+
+Run only on an explicitly authorized disposable GitHub repository with main, a real CI workflow, no production deployment or paid side effects, two small independent issues and a dependent third issue. Configure least-privilege Claude tool permissions and subscription/auth settings; never weaken target approval rules. Do not reuse a dirty or active real application as the test target.
+
+1. Update AppDev to the intended main commit; record the commit, target SHA, installed CLI version and preflight result. Run offline verification first.
+2. In the disposable target, invoke `appdev check`, then `appdev start 2` (default local mode). In another terminal inspect `appdev status` and the private readable log. Observe the actual SessionStart hook, requested and reported models, and overlapping worker activity rather than counting worktrees. Record the initial issue/PR and main state.
+3. Exercise two targeted test requests via the shared wrapper. Confirm serialization and release after a failed command. Confirm that no unapproved push, PR or board mutation occurs. A local-only pilot does not establish real write-mode behavior.
+4. While work is active, issue `appdev stop`. Verify acknowledgement, no new dispatch/claims, completion or a safe checkpoint of already admitted work, and preservation of dirty changes. Compare worktree refs and contents as appropriate; status metadata alone is not a backup.
+5. Where a real CI run is already pending on the authorized disposable target, verify that drain records it as pending instead of waiting indefinitely. Use read-only GitHub status. Never fabricate a green check or bypass human review.
+6. Verify final exit and outcome. `CHECKPOINT_RECORDED` is local evidence only; `RECOVERY_REQUIRED` is a valid conservative result for an interrupted or unverified run. If needed, inspect `appdev recover`, confirm previous writers have stopped, and only then run `appdev start 2 --recover`. Verify reconciliation without duplicate claims or discarded changes. A second stop must also finish or report recovery required truthfully.
+7. Record only redacted summaries, exact commits, observed events, before/after worktree evidence, test commands, pending CI state, actual blockers and final outcome in [issue #1](https://github.com/MSKazemi/appdev/issues/1). Keep raw transcripts private. Do not close the issue until the live acceptance criteria are met.
+
+The release checker and fake-CLI suites do not replace this pilot.
 
 ## Validation and status
 
@@ -235,7 +247,7 @@ bash scripts/check-release.sh --offline
 bash tests/test_release_check.sh
 ```
 
-The same commands run in GitHub Actions, together with ShellCheck (warnings and errors) and Ruff (the correctness rules in `ruff.toml`), each pinned by version and checksum. Main-branch runs also use a full checkout and a checksum-pinned Gitleaks release to execute the existing release checker; secret findings and scan logs are not published as artifacts or printed in public CI. Maintainers preparing a public release should also run the opt-in full-history check and review the [publication gates](docs/PUBLIC_RELEASE_READINESS.md). The offline checker is not a live orchestration test.
+The same commands run in GitHub Actions, together with ShellCheck (warnings and errors) and Ruff (the correctness rules in `ruff.toml`), each pinned by version and checksum. Main-branch runs also use a full checkout and a checksum-pinned Gitleaks release to execute the existing release checker; secret findings and scan logs are not published as artifacts or printed in public CI. Maintainers preparing a release should also run the opt-in full-history check, `bash scripts/check-release.sh --release` (requires Gitleaks, a clean `main` equal to the fetched `origin/main`, and full history), and review remote refs, issues, author metadata and license rights before publishing. The offline checker is not a live orchestration test.
 
 These checks run fake Claude and GitHub CLIs. They cover argument and preflight guards, admission, locking, drain, checkpoint, monitor and exit semantics, but they do not prove Claude's real scheduling, permissions, model selection, drain compliance, or CI and merge behavior. The CI workflow is the current record of which checks pass; see [CHANGELOG.md](CHANGELOG.md) for changes. First live pilot: a disposable authorized repository with multiple independent issues, existing CI and a stop request while work and CI are active. Verify that no new issues are claimed, current work is safely finished or checkpointed, and main stays healthy. Measure throughput and resource use before scaling to real applications.
 

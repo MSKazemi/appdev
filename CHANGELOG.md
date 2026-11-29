@@ -7,6 +7,9 @@ Notable changes to AppDev. The project is an experimental alpha; versions follow
 ### Changed
 - The repository is renamed from `MSKazemi/aws-dev-pipeline` to `MSKazemi/appdev`. GitHub redirects the old URLs; update existing clones with `git remote set-url origin git@github.com:MSKazemi/appdev.git`. The self-target preflight refuses both names.
 
+### Removed
+- Internal review documents `docs/FINAL_READINESS_REVIEW.md`, `docs/PUBLIC_RELEASE_READINESS.md` and `docs/CLAUDE_CODE_CAPABILITY_AND_EFFICIENCY_AUDIT.md`. The operator-facing live acceptance procedure moved into the README as the "First live pilot checklist", and the README now describes the release check directly.
+
 ## [0.1.0-alpha] - 2026-11-29
 
 First tagged alpha. It also includes all earlier launcher, guard, monitor and documentation work on `main`.
