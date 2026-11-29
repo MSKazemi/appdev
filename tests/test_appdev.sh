@@ -227,3 +227,28 @@ rc=0
 printf '%s\n' '{"type":"result","subtype":"success"}' | python3 "$monitor" stream "$work/broken-log" >/dev/null 2>&1 || rc=$?
 [[ $rc == 1 && -f "$work/broken-log/progress.json" ]]
 printf 'PASS malformed/unknown events, resumed task ordering and log failure reporting\n'
+
+# Simulate a held launcher lock at the post-Claude finalization boundary.
+# No live process is needed; the fixture reproduces the previously unsafe state.
+late_run="$state/run.late"
+mkdir "$late_run"
+printf '%s\n' "${late_run##*/}" > "$state/current"
+exec 7>"$state/run.lock"
+flock -n 7
+printf '0\n' > "$late_run/monitor-exit-code"
+printf '0\n' > "$late_run/exit-code"
+[[ $(bash "$appdev" status) == FINALIZING* ]]
+expect_fail bash "$appdev" stop
+[[ ! -e "$late_run/drain.request" ]]
+APPDEV_DRAIN_FILE="$late_run/drain.request" expect_fail bash "$appdev" ack
+APPDEV_DRAIN_FILE="$late_run/drain.request" expect_fail bash "$appdev" checkpoint finished late
+printf '%s\n' '{"outcome":"CHECKPOINT_RECORDED","reasons":[]}' > "$late_run/outcome.json"
+[[ $(bash "$appdev" status) == FINALIZED* ]]
+expect_fail bash "$appdev" stop
+[[ ! -e "$late_run/drain.request" ]]
+# An already-admitted drain remains idempotent while finalization completes.
+: > "$late_run/drain.request"
+[[ $(bash "$appdev" stop) == 'Drain already requested;'* ]]
+exec 7>&-
+[[ $(bash "$appdev" status) == NOT_RUNNING* ]]
+printf 'PASS late drain and checkpoint requests are rejected during finalization\n'
