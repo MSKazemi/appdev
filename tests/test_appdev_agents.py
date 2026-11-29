@@ -192,5 +192,37 @@ class RegistryTests(unittest.TestCase):
             self.assertIn("NOT_RUNNING", observed.stdout)
 
 
+class MonitorSnapshotTests(unittest.TestCase):
+    def test_throttled_snapshot_flushes_when_quiet_and_at_eof(self):
+        script = Path(__file__).resolve().parents[1] / "bin" / "appdev_monitor.py"
+        with tempfile.TemporaryDirectory() as temp:
+            run = Path(temp)
+            progress = run / "progress.json"
+            proc = subprocess.Popen([sys.executable, "-B", str(script), "stream", str(run)],
+                                    stdin=subprocess.PIPE, stdout=subprocess.DEVNULL)
+            assert proc.stdin is not None
+
+            def line(event):
+                proc.stdin.write((json.dumps(event) + "\n").encode())
+                proc.stdin.flush()
+
+            try:
+                line({"type": "system", "subtype": "init", "model": "claude-sonnet-5-5"})  # urgent
+                for _ in range(4):  # non-urgent burst inside one throttle interval
+                    line(assistant(None, "claude-sonnet-5-5", {"type": "text", "text": "x"}))
+                deadline = time.monotonic() + 5
+                while time.monotonic() < deadline:
+                    # The periodic flusher publishes the burst while stdin is quiet.
+                    if progress.exists() and json.loads(progress.read_text())["events"] == 5:
+                        break
+                    time.sleep(0.1)
+                self.assertEqual(json.loads(progress.read_text())["events"], 5)
+                line(assistant(None, "claude-sonnet-5-5", {"type": "text", "text": "y"}))
+            finally:
+                proc.stdin.close()
+                self.assertEqual(proc.wait(timeout=10), 0)
+            self.assertEqual(json.loads(progress.read_text())["events"], 6)  # final flush at EOF
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -7,6 +7,7 @@ import os
 import re
 from pathlib import Path
 import sys
+import threading
 import time
 
 from appdev_agents import AgentRegistry
@@ -14,6 +15,9 @@ from appdev_agents import AgentRegistry
 
 INTERRUPTED = {"stopped", "killed", "cancelled", "canceled"}
 TERMINAL = INTERRUPTED | {"completed", "failed"}
+# Snapshot writes are throttled; evidence-bearing events flush immediately.
+SNAPSHOT_INTERVAL = 1.0
+URGENT_SUBTYPES = {"task_started", "task_updated", "task_notification", "init"}
 
 
 def clean(value, limit=240):
@@ -260,6 +264,29 @@ def stream(run):
     failed = False
     output = True
     raw = human = None
+    dirty, last_write = False, float("-inf")
+    # Serializes observer mutation and snapshot serialization with the
+    # periodic flusher, which publishes state during quiet tool executions.
+    lock, stop = threading.Lock(), threading.Event()
+
+    def snapshot():
+        nonlocal failed, dirty, last_write
+        try:
+            tmp = run / "progress.tmp"
+            tmp.write_text(json.dumps(observer.data), encoding="utf-8")
+            tmp.replace(run / "progress.json")
+        except OSError:
+            failed = True
+        dirty, last_write = False, time.monotonic()
+
+    def flusher():
+        while not stop.wait(SNAPSHOT_INTERVAL):
+            with lock:
+                if dirty:
+                    snapshot()
+
+    thread = threading.Thread(target=flusher, name="appdev-snapshot", daemon=True)
+    thread.start()
     try:
         raw = (run / "events.jsonl").open("ab", buffering=0)
         human = (run / "activity.log").open("a", encoding="utf-8", buffering=1)
@@ -279,12 +306,21 @@ def stream(run):
             if not isinstance(event, dict):
                 raise ValueError("not an object")
         except (ValueError, UnicodeError):
-            observer.data["unparsed"] += 1
-            lines = [("STREAM", "Non-JSON line received; see private raw log")]
-        else:
-            lines = observer.consume(event)
+            event = None
+        with lock:
+            if event is None:
+                observer.data["unparsed"] += 1
+                lines = [("STREAM", "Non-JSON line received; see private raw log")]
+            else:
+                lines = observer.consume(event)
+            if lines:
+                role, message = lines[-1]
+                observer.data["last_action"] = f"{role}: {message}"
+            dirty = True
+            urgent = event is not None and (event.get("type") == "result" or event.get("subtype") in URGENT_SUBTYPES)
+            if urgent or time.monotonic() - last_write >= SNAPSHOT_INTERVAL:
+                snapshot()
         for role, message in lines:
-            observer.data["last_action"] = f"{role}: {message}"
             rendered = f"[{timestamp()}] [{role}] {message}"
             if human is not None:
                 try:
@@ -298,12 +334,10 @@ def stream(run):
                     print(present(rendered, colored), flush=True)
                 except (BrokenPipeError, OSError):
                     output = False  # keep draining Claude even if display disconnects
-        try:
-            tmp = run / "progress.tmp"
-            tmp.write_text(json.dumps(observer.data), encoding="utf-8")
-            tmp.replace(run / "progress.json")
-        except OSError:
-            failed = True
+    stop.set()
+    thread.join()
+    if dirty:
+        snapshot()  # finalization depends on the complete last state
     for handle in (raw, human):
         if handle is not None:
             handle.close()
