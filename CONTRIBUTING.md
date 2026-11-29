@@ -7,7 +7,8 @@ Thanks for helping improve this experimental launcher. Start with the [README](R
 Use Linux with Bash, modern Git, Python 3 and util-linux flock. Offline tests substitute fake Claude and GitHub CLIs; no subscription, tokens, real agent execution, cloud infrastructure or target-repository access is necessary.
 
 ```bash
-bash -n bin/appdev tests/test_appdev.sh
+bash -n bin/appdev
+bash -n tests/test_appdev.sh
 python3 -m py_compile bin/appdev_guard.py bin/appdev_monitor.py tests/test_appdev_guard.py
 bash tests/test_appdev.sh
 python3 tests/test_appdev_guard.py
