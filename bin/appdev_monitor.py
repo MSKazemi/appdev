@@ -212,6 +212,7 @@ class Observer:
             old = d["tasks"].get(task_id, {})
             run_id = clean(event.get("run_id"), 120)
             prior = old.get("run_id", "")
+            # Documented contract: one task's run IDs, compared as plain strings, sort in run start order.
             if prior and run_id and run_id < prior:
                 return lines  # late event from a superseded run
             task = dict(old) if not run_id or run_id == prior or not prior else {}

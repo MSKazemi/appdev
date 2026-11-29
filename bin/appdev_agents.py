@@ -83,6 +83,7 @@ class AgentRegistry:
             return
         run_id = ident(event.get("run_id"))
         prior = self.latest_runs.get(task_id, "")
+        # Documented contract: one task's run IDs, compared as plain strings, sort in run start order.
         if prior and run_id and run_id < prior:
             return  # superseded task run
         run_id = run_id or prior
