@@ -30,3 +30,13 @@ Do not create a new branch for the audit. No visibility, license, CI, branch rul
 - [Existing live acceptance issue #1](https://github.com/MSKazemi/aws-dev-pipeline/issues/1)
 - [GitHub visibility consequences](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/managing-repository-settings/setting-repository-visibility)
 - [GitHub sensitive history removal](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/removing-sensitive-data-from-a-repository)
+
+## Public alpha preparation — 2026-11-29
+
+Owner requested public preparation. The proposed public name in README is AppDev; the repository URL remains unchanged. Apache-2.0 is prepared as the previously recommended license; final authority to distribute all material remains an owner decision. No copyright ownership or upstream commercial service entitlement was inferred.
+
+The 24 commits reachable through the listed main history at baseline 470c098 were checked via connector-returned textual patches, in three batches. No missing changed-file patches were reported. The credential-pattern check (AWS key prefixes, common GitHub/Anthropic/Slack token prefixes, private-key delimiters, and user/password URL patterns) found one deliberately fake URL in an offline test fixture. No confirmed live credential or matches for the selected private-project terms were identified. This is a limited heuristic review, not a maintained secret scanner or a comprehensive manual confidentiality audit. Commit metadata may include non-noreply author identities; verify acceptable disclosure. Tag enumeration was unavailable/returned no refs via the attempted endpoint; local refs, unreachable objects, GitHub attachments, and nonstandard secrets have not been comprehensively checked.
+
+The README and current readiness notes generalize target-specific live pilot details, preserving the engineering lessons. Existing commit history and issue #1 still contain historical pilot context. No history rewrite is authorized. The owner should review that context and commit metadata, confirm licensing rights, and run a maintained local full-history secret scan before making the repository public. If a sensitive item is found, rotate credentials as applicable and agree on history/issue remediation before changing visibility.
+
+This preparation adds a public-facing README, standard Apache-2.0 license text, contribution and security policies, ignore rules and a PR template. CI is a separate release-preparation change and requires verification. The repository is still private; live acceptance remains open in issue #1. No release tag or external publication is claimed.

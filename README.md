@@ -1,6 +1,40 @@
-# AWS Autonomous Development Pipeline
+# AppDev — Autonomous Development Pipeline
 
-Enterprise continuous development with a Sonnet Brain, parallel Haiku/Sonnet workers, staged testing, independent review, serialized integration and graceful drain. Keep the infrastructure simple: Claude Code native /goal and subagents, Git/GitHub, existing CI, and one small Linux launcher. The master prompt is the operating specification. No new database or orchestration platform is required.
+**Experimental alpha · Linux · Claude Code · GitHub**
+
+AppDev is a lightweight, local-first autonomous software engineering launcher. It coordinates a Sonnet supervisor and focused Haiku/Sonnet workers using native Claude Code subagents, Git worktrees, an existing GitHub backlog and CI. It runs on a Linux workstation or development VM; AWS is optional. No extra orchestration service, database, or Kubernetes cluster is required.
+
+The goal is more **verified engineering work per unit of model usage**, not simply more agents or autonomous merges. The master prompt is the operating specification. The launcher supplies deterministic local admission and recovery evidence around that workflow.
+
+> **Alpha and trust boundary:** use only on an authorized, trusted, disposable target first. The default local mode does not intentionally publish changes, but is not a security sandbox or credential-isolation mechanism. Do not supply production or administrator credentials, and do not let untrusted issue/PR text override engineering instructions. Live multi-agent and graceful-drain acceptance remains open. See [security guidance](SECURITY.md) and [known limitations](#validation-and-status).
+
+## Why AppDev?
+
+- **Brain-led scheduling:** a supervisor reconciles issues, dependencies and PR state; focused workers implement independent work packets in Git worktrees.
+- **Cost-aware routing:** Haiku-first low-risk work, Sonnet for complex work and independent review, with existing subscription limits and escalation policies respected.
+- **Staged testing:** targeted local validation, shared test admission across worktrees and existing CI for broader checks where policy permits.
+- **Publication controls:** local preparation by default, optional publication only after applicable target approvals and CI.
+- **Recoverable operation:** readable activity and status, a cooperative drain request, checkpoints and explicit unverified outcomes rather than treating process exit as success.
+
+## Architecture
+
+```mermaid
+flowchart TD
+    O[Operator] --> L[appdev launcher]
+    L --> B[Sonnet supervisor]
+    B --> G[GitHub backlog and CI]
+    B --> W1[Focused worker A]
+    B --> W2[Focused worker B]
+    W1 --> T[Shared local test admission]
+    W2 --> T
+    T --> R[Independent review and required checks]
+    R --> P[Local prepared changes]
+    R -. "Only when authorized" .-> M[Policy-compliant PR / integration]
+    L --> S[Private activity and recovery evidence]
+    O -. "Cooperative stop" .-> L
+```
+
+This diagram describes the intended operating workflow; it does not imply hard isolation or guaranteed model concurrency.
 
 ## Quick start on an existing Linux development VM
 
@@ -37,12 +71,12 @@ Optionally use tmux to keep the foreground session alive across SSH disconnects:
 tmux new -s app-dev
 ```
 
-Start a local-first development pilot with three development slots (use two on a constrained development machine):
+Start a local-first development pilot with two development slots:
 ```bash
-~/projects/aws-dev-pipeline/bin/appdev start 3
+~/projects/aws-dev-pipeline/bin/appdev start 2
 ```
 
-**Publication is now opt-in.** The default prepares changes locally and reads GitHub, without publishing PRs or changing the board. Only use `appdev start 3 --publish` for an application whose existing policies and permissions actually permit automated publication; it never waives human review, CI or branch protections. In particular, keep the YazSes pilot local until its maintainer review requirements are satisfied. Foreground-only operation may reduce parallelism; measure actual concurrency rather than claiming the configured slot count is active.
+**Publication is now opt-in.** The default prepares changes locally and reads GitHub, without publishing PRs or changing the board. Only use `appdev start 3 --publish` for an application whose existing policies and permissions actually permit automated publication; it never waives human review, CI or branch protections. Keep a target local until its maintainer review requirements are satisfied. Foreground-only operation may reduce parallelism; measure actual concurrency rather than claiming the configured slot count is active.
 
 From another terminal in the same application checkout or one of its linked worktrees:
 ```bash
@@ -131,6 +165,10 @@ The launcher uses session-specific `--settings` with command hooks, without modi
 | [Cost-aware model routing](docs/COST_AWARE_MODEL_ROUTING.md) | Haiku-first routing and advisor research |
 | [AWS setup](docs/AWS_SETUP_AND_CONTINUOUS_OPERATION.md) | Optional future recovery infrastructure |
 | [Claude Code capability audit](docs/CLAUDE_CODE_CAPABILITY_AND_EFFICIENCY_AUDIT.md) | Optional advanced research |
+
+## Contributing and license
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for the offline development workflow and [SECURITY.md](SECURITY.md) for vulnerability reporting and limitations. The prepared release uses the [Apache License 2.0](LICENSE), subject to maintainer confirmation of licensing rights before public distribution. AppDev is an independent project, not affiliated with or endorsed by Anthropic, GitHub or AWS. Their services and CLI terms apply independently.
 
 ## Validation and status
 
