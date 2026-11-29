@@ -165,7 +165,7 @@ if [[ $mode == test ]]; then
 fi
 # Serialize start/stop transitions; the run lock remains held during Claude.
 exec 8>"$state/control.lock"
-flock -x 8
+flock -x -w 5 -E 75 8 || die 'control transition busy; retry after inspecting status'
 exec 9>"$state/run.lock"
 current_run() {
   local name
@@ -212,6 +212,8 @@ case "$mode" in
       fi
     elif [[ -n "$run" && -f "$run/drain.request" ]]; then
       printf 'DRAIN_REQUESTED (launcher lock held)\n'
+    elif [[ -n "$run" && -f "$run/startup.pending" ]]; then
+      printf 'STARTING (launcher lock held; Claude not admitted)\n'
     else
       printf 'RUNNING (launcher lock held)\n'
     fi
@@ -317,7 +319,16 @@ case "$mode" in
       guard="$run/runtime/bin/appdev_guard.py"
       [[ -s "$guard" ]] && python3 -B "$guard" runtime-verify "$run" || die 'pinned runtime missing or changed; recovery required'
     fi
-    # Keep start/stop serialization during acknowledgement/checkpoint creation.
+    if [[ $mode == checkpoint && -f "$run/runtime.json" ]]; then
+      checkpoint_protocol=$(python3 -c 'import json,sys; p=json.load(open(sys.argv[1])).get("checkpoint_protocol",1); sys.exit(1) if type(p) is not int or p not in (1,2) else print(p)' "$run/config.json") || die 'unknown checkpoint protocol; use compatible pinned launcher'
+      if [[ $checkpoint_protocol == 2 ]]; then
+        # The pinned guard revalidates the run and manages its own short
+        # admission/commit lock sections. Do not retain our descriptors.
+        exec 9>&- 8>&-
+        exec python3 -B "$guard" checkpoint-v2 "$run" "${@:2}"
+      fi
+    fi
+    # Legacy checkpoints and acknowledgement retain their original contract.
     python3 -B "$guard" "$mode" "$run" "${@:2}"
     ;;
   start)
@@ -331,6 +342,7 @@ case "$mode" in
     previous_rc=0
     previous=$(current_run) || previous_rc=$?
     if (( previous_rc == 2 )); then invalid_run_message; exit 1; fi
+    if [[ -n "$previous" ]]; then check_run_protocol "$previous" || die 'prior run has unknown or invalid protocol; inspect recovery'; fi
     if [[ -n "$previous" ]] && ! python3 -c 'import json,sys; from pathlib import Path; p=Path(sys.argv[1])/"outcome.json"; sys.exit(0 if p.is_file() and json.loads(p.read_text()).get("outcome")=="CHECKPOINT_RECORDED" else 1)' "$previous" 2>/dev/null; then
       (( recovery )) || die 'prior run was not verified; inspect appdev recover, confirm old writers are gone, then use start --recover'
     fi
@@ -344,11 +356,28 @@ case "$mode" in
     agents="$script_dir/appdev_agents.py"
     prompt="$script_dir/../AUTONOMOUS_DEVELOPMENT_MASTER_PROMPT.md"
     export PYTHONDONTWRITEBYTECODE=1
-    python3 -B "$guard" configure "$run" "$script_dir/appdev" "$root" "$publication" || die 'could not prepare pinned guard and worktree inventory'
     if [[ -n "$previous" ]]; then printf '%s\n' "$previous" > "$run/previous-run"; fi
     printf '%s\n' "$slots" > "$run/slots"
+    : > "$run/startup.pending"
     printf '%s\n' "${run##*/}" > "$state/current.tmp.$$"
     mv -f -- "$state/current.tmp.$$" "$state/current"
+    # The controller lock still excludes other starts. Publish the startup
+    # record and release the transition lock before expensive worktree reads.
+    flock -u 8
+    exec 8>&-
+    if ! python3 -B "$guard" configure "$run" "$script_dir/appdev" "$root" "$publication"; then
+      printf '%s\n' 'Inventory or configuration failed; Claude was not launched.' > "$run/startup.error"
+      rm -f -- "$run/startup.pending"
+      die 'could not prepare pinned guard and worktree inventory; inspect recovery'
+    fi
+    exec 8>"$state/control.lock"
+    flock -x -w 5 -E 75 8 || die 'startup transition busy; Claude was not launched; inspect recovery'
+    if [[ -e "$run/drain.request" ]]; then
+      printf '%s\n' 'Drain requested during startup; Claude was not launched.' > "$run/startup.error"
+      rm -f -- "$run/startup.pending"
+      die 'startup canceled by drain request; inspect recovery before restart'
+    fi
+    rm -f -- "$run/startup.pending"
     export APPDEV_DRAIN_FILE="$run/drain.request"
     export APPDEV_MAX_DEVELOPERS="$slots"
     export APPDEV_LAUNCHER="$script_dir/appdev"
@@ -389,7 +418,7 @@ case "$mode" in
     # A request admitted before this boundary is included in finalization;
     # no new request may be written after it. Release before slow inventory.
     exec 8>"$state/control.lock"
-    flock -x 8
+    flock -x -w 10 -E 75 8 || die 'finalization transition busy; outcome unverified; inspect recovery'
     printf '%s\n' "$monitor_rc" > "$run/monitor-exit-code"
     printf '%s\n' "$rc" > "$run/exit-code"
     exec 8>&-

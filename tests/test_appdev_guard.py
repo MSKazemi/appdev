@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Offline tests of the exact guard settings/commands and local admission lock."""
 import importlib.util
+import fcntl
 import json
 import os
 from pathlib import Path
@@ -8,8 +9,10 @@ import shlex
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
+from unittest import mock
 
 BASE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(BASE / "bin"))
@@ -252,6 +255,69 @@ class GuardTests(unittest.TestCase):
         (run / "runtime.json").unlink()
         with self.assertRaises(ValueError):
             G.verify_runtime(run)
+
+    def test_checkpoint_admission_races_and_bounded_lock(self):
+        run = self.run.parent / "run.transaction"
+        run.mkdir()
+        G.snapshot_runtime(run, BASE)
+        launcher = run / "runtime/bin/appdev"
+        guard = run / "runtime/bin/appdev_guard.py"
+        subprocess.run([sys.executable, "-B", str(guard), "configure", str(run),
+                        str(launcher), str(self.root), "local"], check=True, capture_output=True)
+        self.assertEqual(G.load(run / "config.json")["checkpoint_protocol"], 2)
+        (run.parent / "current").write_text(run.name + "\n")
+        original_inventory = G.inventory
+        with (run.parent / "run.lock").open("a") as controller:
+            fcntl.flock(controller, fcntl.LOCK_EX)
+            with mock.patch.dict(os.environ, {"APPDEV_DRAIN_FILE": str(run / "drain.request")}):
+                for event in ("tool", "drain"):
+                    with self.subTest(event=event):
+                        entered, release = threading.Event(), threading.Event()
+                        errors = []
+
+                        def slow_inventory(root):
+                            entered.set()
+                            if not release.wait(5):
+                                raise RuntimeError("fixture inventory timed out")
+                            return original_inventory(root)
+
+                        def capture():
+                            try:
+                                G.checkpoint_transaction(run, "finished", "fixture")
+                            except Exception as exc:
+                                errors.append(exc)
+
+                        with mock.patch.object(G, "inventory", slow_inventory):
+                            thread = threading.Thread(target=capture)
+                            thread.start()
+                            try:
+                                self.assertTrue(entered.wait(5))
+                                # Prove the transition lock is actually available
+                                # while the inventory is blocked.
+                                with G.transition_lock(run, timeout=0.2):
+                                    self.assertTrue((run / "checkpoint.pending").exists())
+                                    if event == "drain":
+                                        (run / "drain.request").touch()
+                                if event == "tool":
+                                    G.hook(run, launcher, {"hook_event_name": "PreToolUse", "tool_name": "Bash",
+                                                           "tool_input": {"command": "git status"}})
+                            finally:
+                                release.set()
+                                thread.join(5)
+                        self.assertFalse(thread.is_alive())
+                        self.assertEqual(len(errors), 1)
+                        self.assertIn("invalidated", str(errors[0]))
+                        self.assertTrue((run / "checkpoint.stale").exists())
+                        self.assertFalse((run / "checkpoint.json").exists())
+                G.save(run / "drain.ack", {"time": time.time()})
+                G.checkpoint_transaction(run, "drained", "retry after drain")
+                self.assertEqual(G.load(run / "checkpoint.json")["reason"], "drained")
+                self.assertFalse((run / "checkpoint.pending").exists())
+                self.assertFalse((run / "checkpoint.stale").exists())
+                with G.transition_lock(run):
+                    with self.assertRaises(TimeoutError):
+                        with G.transition_lock(run, timeout=0.1):
+                            pass
 
     def test_cross_worktree_lock(self):
         sentinel = Path(self.temp.name) / "busy"

@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Session-local admission and conservative shutdown evidence; not a sandbox."""
+from contextlib import contextmanager
 import fcntl
 import hashlib
 import json
@@ -160,6 +161,7 @@ def configure(run, launcher, root, publication):
                 or Path(__file__).resolve() != (run / "runtime/bin/appdev_guard.py").resolve()):
             raise ValueError("run configuration must use its pinned runtime")
         config["runtime_protocol"] = RUNTIME_PROTOCOL
+        config["checkpoint_protocol"] = 2
     save(run / "config.json", config)
     command = shlex.join([sys.executable, "-B", str(Path(__file__).resolve()), "hook", str(run), str(launcher)])
     hooks = {event: [{"hooks": [{"type": "command", "command": command, "timeout": 15}]}]
@@ -293,12 +295,84 @@ def pretool(data, run, launcher):
     return {}
 
 
+
+@contextmanager
+def transition_lock(run, timeout=5):
+    """Bound hook/control admission without holding a lock across Git inspection."""
+    deadline = time.monotonic() + timeout
+    with (run.parent / "control.lock").open("a") as lock:
+        while True:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.monotonic() >= deadline:
+                    raise TimeoutError("appdev control transition busy; retry after inspecting status")
+                time.sleep(0.05)
+        yield
+
+
+def require_active_run(run):
+    if (run.parent / "current").read_text().strip() != run.name:
+        raise ValueError("checkpoint belongs to a superseded run")
+    if (run / "exit-code").exists() or (run / "startup.pending").exists():
+        raise ValueError("checkpoint admission is closed")
+    with (run.parent / "run.lock").open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return
+        raise ValueError("no active launcher")
+
+
+def drain_generation(run):
+    try:
+        return (run / "drain.request").stat().st_mtime_ns
+    except FileNotFoundError:
+        return None
+
+
+def checkpoint_transaction(run, reason, note):
+    """Inspect worktrees outside the control lock, then validate admission."""
+    if reason not in {"finished", "blocked", "drained"} or not note.strip() or len(note) > 12000:
+        raise ValueError("checkpoint requires finished|blocked|drained and a concise note")
+    config = load(run / "config.json")
+    if config.get("checkpoint_protocol") != 2 or verify_runtime(run) is None:
+        raise ValueError("checkpoint protocol 2 requires its pinned runtime")
+    if os.environ.get("APPDEV_DRAIN_FILE") != str(run / "drain.request"):
+        raise ValueError("checkpoint requires the active Brain session")
+    pending = run / "checkpoint.pending"
+    token = os.urandom(16).hex()
+    with transition_lock(run):
+        require_active_run(run)
+        drain = drain_generation(run)
+        if (drain is not None) != (reason == "drained"):
+            raise ValueError("checkpoint reason must reflect current drain state")
+        if drain is not None and not load(run / "drain.ack"):
+            raise ValueError("acknowledge drain before checkpoint")
+        (run / "stop.json").unlink(missing_ok=True)
+        (run / "checkpoint.stale").touch()
+        save(pending, {"token": token})
+    # Any intervening PreToolUse invalidates the pending token. Stop can
+    # register drain while Git is slow. Failure leaves stale evidence intact.
+    rows = inventory(Path(config["root"]))
+    if any("error" in row for row in rows):
+        raise ValueError("Cannot checkpoint incomplete worktree inventory")
+    with transition_lock(run):
+        require_active_run(run)
+        if load(pending).get("token") != token or drain_generation(run) != drain:
+            raise ValueError("checkpoint invalidated by intervening activity or drain; retry")
+        verify_runtime(run)
+        save(run / "checkpoint.json", {"time": time.time(), "reason": reason, "note": note, "worktrees": rows})
+        pending.unlink()
+        (run / "checkpoint.stale").unlink(missing_ok=True)
+
+
 def hook(run, launcher, data):
     event = data.get("hook_event_name")
     # Match the launcher's stop/start serialization. Admission before the
     # marker is considered already admitted work, even if actual launch is later.
-    with (run.parent / "control.lock").open("a") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
+    with transition_lock(run):
         drain = (run / "drain.request").exists()
         if drain and not (run / "drain.observed").exists():
             save(run / "drain.observed", {"time": time.time(), "event": event})
@@ -306,6 +380,9 @@ def hook(run, launcher, data):
             save(run / "guard.ready", {"time": time.time()})
             return {"hookSpecificOutput": {"hookEventName": event, "additionalContext": f"Appdev guard active. Use {shlex.quote(str(launcher))} test -- COMMAND for all local tests; use appdev ack on drain and appdev checkpoint REASON NOTE before stopping. Never bypass these controls."}}
         if event == "PreToolUse":
+            if (run / "exit-code").exists():
+                return deny("Controller has exited; tool admission is closed")
+            (run / "checkpoint.pending").unlink(missing_ok=True)
             (run / "stop.json").unlink(missing_ok=True)
             if (run / "checkpoint.json").exists():
                 (run / "checkpoint.stale").touch()
@@ -322,7 +399,8 @@ def hook(run, launcher, data):
                 reason = "Background task registry is unavailable or not empty. Collect existing results and checkpoint; do not start more work."
             elif drain and (not ack or checkpoint.get("reason") != "drained" or checkpoint.get("time", 0) < (run / "drain.request").stat().st_mtime):
                 reason = "Drain requires appdev ack and appdev checkpoint drained NOTE after finishing or recording all pending work."
-            elif (run / "checkpoint.stale").exists() or checkpoint.get("reason") not in {"finished", "blocked", "drained"}:
+            elif ((run / "checkpoint.stale").exists() or (run / "checkpoint.pending").exists()
+                  or checkpoint.get("reason") not in {"finished", "blocked", "drained"}):
                 reason = "Before stopping, finish the eligible backlog or record blockers and run appdev checkpoint finished|blocked NOTE."
             else:
                 save(run / "stop.json", {"time": time.time(), "no_background": True})
@@ -358,7 +436,8 @@ def finalize(run, root, rc, monitor_rc):
         reasons.append("CLI or monitor failed")
     if not (run / "guard.ready").is_file():
         reasons.append("session guard startup not observed")
-    if not cp or not cp.get("note") or cp.get("worktrees") != after or (run / "checkpoint.stale").exists():
+    if (not cp or not cp.get("note") or cp.get("worktrees") != after
+            or (run / "checkpoint.stale").exists() or (run / "checkpoint.pending").exists()):
         reasons.append("missing or stale worktree checkpoint")
     if stop.get("no_background") is not True or stop.get("time", 0) < cp.get("time", 0):
         reasons.append("no final empty-task Stop evidence")
@@ -419,15 +498,26 @@ def main():
             if not isinstance(data, dict):
                 raise ValueError("invalid hook input")
             print(json.dumps(hook(run, Path(argv[1]), data)))
-        except (ValueError, OSError):
-            print("appdev guard failed; do not proceed", file=sys.stderr)
+        except (ValueError, OSError) as exc:
+            print("appdev guard failed; do not proceed: " + str(exc), file=sys.stderr)
             return 2
     elif action == "ack":
         if not (run / "drain.request").is_file():
             sys.exit("No drain request to acknowledge")
         save(run / "drain.ack", {"time": time.time()})
         print("DRAIN_ACKNOWLEDGED (Brain recorded acknowledgement)")
+    elif action == "checkpoint-v2":
+        try:
+            checkpoint_transaction(run, *argv[1:])
+        except (OSError, ValueError, subprocess.SubprocessError) as exc:
+            print("appdev checkpoint: " + str(exc), file=sys.stderr)
+            return 2
+        print("Checkpoint recorded; no files committed or reset")
     elif action == "checkpoint":
+        # Old launchers hold the transition lock during this action. Never
+        # silently switch their invocation to the two-phase protocol.
+        if load(run / "config.json").get("checkpoint_protocol", 1) != 1:
+            sys.exit("Use the pinned launcher for this run's checkpoint protocol")
         reason, note = argv[1:]
         if reason not in {"finished", "blocked", "drained"} or not note.strip() or len(note) > 12000:
             sys.exit("checkpoint requires finished|blocked|drained and a concise note")
@@ -463,8 +553,12 @@ def main():
             print("Outcome: " + result["outcome"])
             for reason in result["reasons"]:
                 print("  " + reason)
-        elif (run / "exit-code").exists():
-            print("Outcome: UNVERIFIED (legacy or incomplete finalization)")
+        elif (run / "exit-code").exists() or (run / "startup.error").exists():
+            print("Outcome: UNVERIFIED (legacy or incomplete startup/finalization)")
+        if (run / "startup.error").exists():
+            print("Startup: " + (run / "startup.error").read_text().strip())
+        elif (run / "startup.pending").exists():
+            print("Startup: preparing worktree inventory; Claude not admitted")
         if (run / "checkpoint.json").exists():
             print("Checkpoint: " + str(run / "checkpoint.json"))
     else:

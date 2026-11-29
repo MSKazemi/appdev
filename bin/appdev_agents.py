@@ -279,7 +279,11 @@ def lifecycle(run):
                         return "FINALIZED"
                     if (run / "exit-code").is_file():
                         return "FINALIZING"
-                    return "DRAIN_REQUESTED" if (run / "drain.request").exists() else "RUNNING"
+                    if (run / "drain.request").exists():
+                        return "DRAIN_REQUESTED"
+                    if (run / "startup.pending").exists():
+                        return "STARTING"
+                    return "RUNNING"
                 return "NOT_RUNNING"
     except OSError:
         return "UNKNOWN"

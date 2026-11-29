@@ -447,3 +447,50 @@ r = json.loads((p / "progress.json").read_text())["agent_registry"]
 assert comparison(r["calls"]["route-a"]) == "MISMATCH"
 PYTEST
 printf 'PASS requested/observed mismatch warning and sticky model-family evidence\n'
+
+# A startup inventory may be slow. The operator must be able to request
+# drain before Claude is launched, without waiting for that inspection.
+startup_target="$work/startup-target"
+mkdir "$startup_target"
+git -C "$startup_target" init -q
+git -C "$startup_target" -c user.name=Test -c user.email=test@example.invalid commit -q --allow-empty -m initial
+git -C "$startup_target" remote add origin https://github.com/example/test-app.git
+startup_gate="$work/startup-gate"
+mkdir "$startup_gate"
+startup_install="$work/startup-install"
+mkdir -p "$startup_install/bin"
+cp "$base"/bin/appdev* "$startup_install/bin/"
+cp "$base/AUTONOMOUS_DEVELOPMENT_MASTER_PROMPT.md" "$startup_install/"
+python3 - "$startup_install/bin/appdev_guard.py" <<'PYTEST'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1])
+s = p.read_text()
+anchor = "def inventory(root):\n"
+assert s.count(anchor) == 1
+p.write_text(s.replace(anchor, anchor + '''    gate = os.environ.get("APPDEV_FIXTURE_INVENTORY_GATE")
+    if gate:
+        gate = Path(gate)
+        (gate / "entered").touch()
+        deadline = time.monotonic() + 10
+        while not (gate / "release").exists():
+            if time.monotonic() > deadline:
+                raise ValueError("fixture inventory timed out")
+            time.sleep(0.02)
+'''))
+PYTEST
+(cd "$startup_target"; APPDEV_FIXTURE_INVENTORY_GATE="$startup_gate" bash "$startup_install/bin/appdev" start 1) > "$work/startup.log" 2>&1 & pid=$!
+for ((i=0;i<200;i++)); do
+  [[ ! -e "$startup_gate/entered" ]] || break
+  sleep 0.05
+done
+[[ -e "$startup_gate/entered" ]]
+startup_state="$startup_target/.git/appdev"
+startup_run="$startup_state/$(cat "$startup_state/current")"
+[[ $(timeout 4s bash "$appdev" --repo "$startup_target" status) == STARTING* ]]
+(cd "$startup_target"; timeout 4s bash "$appdev" stop) >/dev/null
+[[ -e "$startup_run/drain.request" ]]
+touch "$startup_gate/release"
+rc=0; wait "$pid" || rc=$?; pid=''
+[[ $rc != 0 && ! -e "$startup_run/drain.request.ready" ]]
+[[ $(bash "$appdev" --repo "$startup_target" status) == NOT_RUNNING*'Claude was not launched.'* ]]
+printf 'PASS stop during slow startup inventory cancels before Claude admission\n'
