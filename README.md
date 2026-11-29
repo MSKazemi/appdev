@@ -208,6 +208,10 @@ The launcher uses session-specific `--settings` with command hooks, without modi
 | [bin/appdev](bin/appdev) | Check/start/status/logs/stop/recover/test launcher |
 | [bin/appdev_guard.py](bin/appdev_guard.py) | Session hook, test admission and checkpoint outcome controls |
 | [bin/appdev_monitor.py](bin/appdev_monitor.py) | Local event rendering and best-effort progress snapshot |
+| [bin/appdev_agents.py](bin/appdev_agents.py) | Read-only agent observation registry and `appdev agents` viewer |
+| [bin/appdev_routing.py](bin/appdev_routing.py) | Declared model-routing policy and model-family evidence |
+| [scripts/check-release.sh](scripts/check-release.sh) | Offline regression gate and opt-in release secret scan |
+| [CHANGELOG.md](CHANGELOG.md) | Notable changes |
 | [tests/test_appdev.sh](tests/test_appdev.sh) | Offline launcher regression tests |
 | [tests/test_appdev_guard.py](tests/test_appdev_guard.py) | Cross-worktree lock and guard regression tests |
 | [FINAL_READINESS_REVIEW.md](docs/FINAL_READINESS_REVIEW.md) | Tested readiness, known limitations and first live pilot |
@@ -231,9 +235,9 @@ bash scripts/check-release.sh --offline
 bash tests/test_release_check.sh
 ```
 
-The same commands run in GitHub Actions. Main-branch runs also use a full checkout and a checksum-pinned Gitleaks release to execute the existing release checker; secret findings and scan logs are not published as artifacts or printed in public CI. Maintainers preparing a public release should also run the opt-in full-history check and review the [publication gates](docs/PUBLIC_RELEASE_READINESS.md). The offline checker is not a live orchestration test.
+The same commands run in GitHub Actions, together with ShellCheck (warnings and errors) and Ruff (the correctness rules in `ruff.toml`), each pinned by version and checksum. Main-branch runs also use a full checkout and a checksum-pinned Gitleaks release to execute the existing release checker; secret findings and scan logs are not published as artifacts or printed in public CI. Maintainers preparing a public release should also run the opt-in full-history check and review the [publication gates](docs/PUBLIC_RELEASE_READINESS.md). The offline checker is not a live orchestration test.
 
-Issue #1 hardening: all 10 offline launcher regression groups and all 3 guard tests passed on Linux, including cross-worktree test serialization, failure release, dispatch denial after drain, publication hold, bounded CI watch, stale checkpoint and exit-zero interrupted/missing-checkpoint scenarios. These are local/simulated tests, not live Claude/GitHub acceptance. Ready for a controlled recovery pilot, not production-certified. Bash syntax and expanded offline tests passed for read-only preflight, invalid auth/version/provider/target and argument guards, command/model/cap/goal construction, duplicate launcher exclusion across linked worktrees, cooperative marker creation and idempotent drain, separate run records, exit-code propagation and prompt-repository self-target guard. These tests use a fake CLI; they do not prove Claude's real scheduling, permissions, model selection, compliance with drain or CI/merge behavior. First live pilot: a disposable authorized repository with multiple independent issues, existing CI and a stop request while work/CI is active. Verify that no new issues are claimed, current work is safely finished or checkpointed, and main remains healthy. Measure throughput and resource use. Then use real applications and scale cautiously.
+These checks run fake Claude and GitHub CLIs. They cover argument and preflight guards, admission, locking, drain, checkpoint, monitor and exit semantics, but they do not prove Claude's real scheduling, permissions, model selection, drain compliance, or CI and merge behavior. The CI workflow is the current record of which checks pass; see [CHANGELOG.md](CHANGELOG.md) for changes. First live pilot: a disposable authorized repository with multiple independent issues, existing CI and a stop request while work and CI are active. Verify that no new issues are claimed, current work is safely finished or checkpointed, and main stays healthy. Measure throughput and resource use before scaling to real applications.
 
 No target application CI, branch protection, VM, credentials or billing settings changed. Prior docs remain optional references; the master prompt and this README take precedence. Keep this shared repository on main. More automation is justified only by observed problems, not as an initial requirement.
 
