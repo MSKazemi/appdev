@@ -275,9 +275,12 @@ rc=0; wait "$pid" || rc=$?; pid=''
 [[ $rc == 3 && $(cat "$run4/exit-code") == 0 ]]
 [[ $(bash "$appdev" status) == NOT_RUNNING*'Outcome: RECOVERY_REQUIRED'*'missing or stale worktree checkpoint'* ]]
 printf 'PASS zero CLI exit without checkpoint requires recovery\n'
-git remote set-url origin git@github.com:MSKazemi/aws-dev-pipeline.git
-git remote set-url --push origin git@github.com:MSKazemi/aws-dev-pipeline.git
-expect_fail bash "$appdev" start
+for canonical in MSKazemi/appdev MSKazemi/aws-dev-pipeline; do
+  git remote set-url origin "git@github.com:$canonical.git"
+  git remote set-url --push origin "git@github.com:$canonical.git"
+  out=$(bash "$appdev" start 2>&1) && { printf 'canonical self-target accepted: %s\n' "$canonical" >&2; exit 1; }
+  [[ $out == *'not AppDev'* ]]
+done
 fork="$work/renamed fork"
 git init -q "$fork"
 git -C "$fork" -c user.name=Test -c user.email=test@example.invalid commit -q --allow-empty -m initial

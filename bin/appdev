@@ -106,7 +106,7 @@ preflight() {
   repo=$(repo_from_remote "$fetch_remote") || die 'origin must be a standard GitHub.com HTTPS or SSH URL without embedded credentials'
   observed=$(repo_from_remote "$push_remote") || die 'origin push URL must be a standard GitHub.com HTTPS or SSH URL'
   [[ ${repo,,} == "${observed,,}" ]] || die 'origin fetch and push repositories differ'
-  [[ ${repo,,} != mskazemi/aws-dev-pipeline ]] || die 'run from an application repository, not aws-dev-pipeline'
+  case ${repo,,} in mskazemi/appdev|mskazemi/aws-dev-pipeline) die 'run from an application repository, not AppDev' ;; esac
   # Forks, renames and extra clones of AppDev itself are refused by content
   # and by Git identity, not only by the canonical repository name.
   local install install_common

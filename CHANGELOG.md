@@ -4,6 +4,9 @@ Notable changes to AppDev. The project is an experimental alpha; versions follow
 
 ## [Unreleased]
 
+### Changed
+- The repository is renamed from `MSKazemi/aws-dev-pipeline` to `MSKazemi/appdev`. GitHub redirects the old URLs; update existing clones with `git remote set-url origin git@github.com:MSKazemi/appdev.git`. The self-target preflight refuses both names.
+
 ## [0.1.0-alpha] - 2026-11-29
 
 First tagged alpha. It also includes all earlier launcher, guard, monitor and documentation work on `main`.
@@ -26,5 +29,5 @@ First tagged alpha. It also includes all earlier launcher, guard, monitor and do
 - Cite the Agent SDK run_id ordering contract at both comparisons in the monitor and agent registry.
 - README notes that `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS` does not cover MCP tasks, so in publish mode a background MCP task can outlive a graceful drain.
 
-[Unreleased]: https://github.com/MSKazemi/aws-dev-pipeline/compare/v0.1.0-alpha...HEAD
-[0.1.0-alpha]: https://github.com/MSKazemi/aws-dev-pipeline/releases/tag/v0.1.0-alpha
+[Unreleased]: https://github.com/MSKazemi/appdev/compare/v0.1.0-alpha...HEAD
+[0.1.0-alpha]: https://github.com/MSKazemi/appdev/releases/tag/v0.1.0-alpha

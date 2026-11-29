@@ -41,12 +41,12 @@ This diagram describes the intended operating workflow; it does not imply hard i
 Install/update the shared repository once, outside your application:
 ```bash
 mkdir -p ~/projects
-git clone https://github.com/MSKazemi/aws-dev-pipeline.git ~/projects/aws-dev-pipeline
+git clone https://github.com/MSKazemi/appdev.git ~/projects/appdev
 # If already cloned, update it:
-git -C ~/projects/aws-dev-pipeline pull --ff-only origin main
+git -C ~/projects/appdev pull --ff-only origin main
 ```
 
-From the intended application checkout (not aws-dev-pipeline), verify CLI version, authentication, remote and working state:
+From the intended application checkout (not the AppDev checkout), verify CLI version, authentication, remote and working state:
 ```bash
 cd ~/projects/my-app
 claude --version
@@ -60,7 +60,7 @@ Prerequisites: Bash, modern Git (absolute git-common-dir support), util-linux fl
 
 Run the read-only preflight from the application checkout (start repeats it):
 ```bash
-~/projects/aws-dev-pipeline/bin/appdev check
+~/projects/appdev/bin/appdev check
 ```
 Expect `PREFLIGHT_OK` for the intended repository. This checks local prerequisites, reported authentication, remote identity, default branch and write role; it does not verify actual subscription billing, token write scopes, Projects V2 permissions, branch rules or CI. If needed, log in with `claude auth login` and `gh auth login`; the owner can grant the required GitHub project scope via `gh auth refresh -s project` when authorized. Configure and verify scoped Claude permissions once in a trusted interactive session (`/permissions`).
 
@@ -73,15 +73,15 @@ tmux new -s app-dev
 
 Start a local-first development pilot with two development slots:
 ```bash
-~/projects/aws-dev-pipeline/bin/appdev start 2
+~/projects/appdev/bin/appdev start 2
 ```
 
 **Publication is now opt-in.** The default prepares changes locally and reads GitHub, without publishing PRs or changing the board. Only use `appdev start 3 --publish` for an application whose existing policies and permissions actually permit automated publication; it never waives human review, CI or branch protections. Keep a target local until its maintainer review requirements are satisfied. Foreground-only operation may reduce parallelism; measure actual concurrency rather than claiming the configured slot count is active.
 
 From another terminal in the same application checkout or one of its linked worktrees:
 ```bash
-~/projects/aws-dev-pipeline/bin/appdev status
-~/projects/aws-dev-pipeline/bin/appdev stop
+~/projects/appdev/bin/appdev status
+~/projects/appdev/bin/appdev stop
 ```
 
 ### Monitor activity
@@ -89,12 +89,12 @@ From another terminal in the same application checkout or one of its linked work
 The default terminal display is now a concise timestamped activity feed. From another terminal in the same application checkout:
 
 ```bash
-../aws-dev-pipeline/bin/appdev status
-../aws-dev-pipeline/bin/appdev status --github
-../aws-dev-pipeline/bin/appdev logs
-../aws-dev-pipeline/bin/appdev logs --follow
+../appdev/bin/appdev status
+../appdev/bin/appdev status --github
+../appdev/bin/appdev logs
+../appdev/bin/appdev logs --follow
 # Sensitive raw diagnostic output, only when needed:
-../aws-dev-pipeline/bin/appdev logs --raw
+../appdev/bin/appdev logs --raw
 ```
 
 Use `appdev logs --lines 100 --follow` to view the last 100 activity lines and follow the selected run (default 40; range 0–10000). Live and historical readable output uses color and aligned level/component labels on a suitable terminal; redirected output keeps the existing plain format. Set `APPDEV_COLOR=never` or `APPDEV_COLOR=always` before start, or use `logs --color auto|always|never`. `NO_COLOR` and `TERM=dumb` disable coloring even when forced. Raw viewing is byte-preserving for the selected lines and never colored. Existing activity logs remain readable.
@@ -130,10 +130,10 @@ Stop is a graceful drain request: it writes a per-run marker without killing any
 From a target application checkout (no additional model or network calls):
 
 ```bash
-../aws-dev-pipeline/bin/appdev agents
-../aws-dev-pipeline/bin/appdev agents --watch
+../appdev/bin/appdev agents
+../appdev/bin/appdev agents --watch
 # --follow is an alias for --watch; refreshes every two seconds.
-APPDEV_COLOR=never ../aws-dev-pipeline/bin/appdev agents
+APPDEV_COLOR=never ../appdev/bin/appdev agents
 ```
 
 The viewer separates the Brain, observed Agent/Task invocations, and unlinked native agent tasks. It shows reported/observed model versus requested model, dispatch description, last tool/phase and receipt age. Configured slots are not a pool of running agents. `ACTIVE` means recent execution/response evidence; `WAITING` means an outstanding tool result (the tool may be executing), a reported task wait or API backoff; `STARTING` is a request/queued observation. `IDLE` requires an explicit idle report, not silence. `UNKNOWN` includes nonterminal observations older than 120 seconds or from an ended run. Tool returns and terminal task events are reported evidence, not acceptance or merge verification. Counts are observed invocation states, not actual process counts; unlinked tasks are not additive. The unobserved configured cap remainder is not verified idle capacity.
@@ -160,17 +160,17 @@ The session guard rejects missing or inconsistent class/alias requests without a
 From the target checkout:
 
 ```bash
-../aws-dev-pipeline/bin/appdev status
-../aws-dev-pipeline/bin/appdev recover
+../appdev/bin/appdev status
+../appdev/bin/appdev recover
 # After confirming old writers are gone and inspecting the inventory:
-../aws-dev-pipeline/bin/appdev start 2 --recover
+../appdev/bin/appdev start 2 --recover
 ```
 
 The `recover` command is read-only and lists worktree HEADs, branches, locks and dirty paths. Starting after an unverified run requires the explicit `--recover` flag. The new run records all existing worktrees and references the previous run. Brain must reconcile that work before claiming replacements. The launcher does not commit, stash, reset, prune or back up file contents automatically; preserve the actual worktrees and inspect orphaned writers first. Do not run another controller against the same target from another clone/host. The local lock covers only one Git common directory and its linked worktrees. It cannot provide distributed exclusion or detect every orphan after forced termination.
 
 If an earlier appdev shell function was installed, remove it or use the absolute path above. Optional shell alias:
 ```bash
-alias appdev="$HOME/projects/aws-dev-pipeline/bin/appdev"
+alias appdev="$HOME/projects/appdev/bin/appdev"
 # Then: appdev start 3; appdev status; appdev stop
 ```
 
@@ -191,7 +191,7 @@ Startup now records `STARTING` and performs initial inventory without holding th
 All admitted local test commands share a Git-common-directory lock. For example, from a Python application's intended worktree:
 
 ```bash
-/path/to/aws-dev-pipeline/bin/appdev test -- uv run pytest tests/test_example.py
+/path/to/appdev/bin/appdev test -- uv run pytest tests/test_example.py
 ```
 
 The command hook denies recognized direct test invocations (e.g. `pytest`, `uv run pytest`, `python -m pytest`, common package test commands) and points to this wrapper. The wrapper waits up to 120 seconds to acquire the lock, exits 75 on acquisition timeout, and otherwise returns the test command's status. It serializes test commands, not subprocesses inside one suite; select test-worker counts appropriate to the host. A test command can still be interrupted by CLI/OS limits. Use targeted tests and existing CI whenever the target permits; never skip mandatory local tests.

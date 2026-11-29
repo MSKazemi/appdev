@@ -35,7 +35,7 @@ Start the Brain in the target application using the master prompt:
 
 ```bash
 export CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1
-claude --model sonnet "$(cat "$HOME/projects/aws-dev-pipeline/AUTONOMOUS_DEVELOPMENT_MASTER_PROMPT.md")"
+claude --model sonnet "$(cat "$HOME/projects/appdev/AUTONOMOUS_DEVELOPMENT_MASTER_PROMPT.md")"
 ```
 
 Name each model explicitly in the actual native Agent/Task tool call, not only in natural-language instructions. For new AppDev runs the admission guard requires `routine: <specific task>` with `model: haiku`, or `review:`, `complex:` or `escalation: <specific reason>` with `model: sonnet`. Independent semantic review must use Sonnet; routine QA preparation can use Haiku. Do not label routine work as complex to obtain Sonnet. Tests run deterministically in the shell; do not use agents to poll CI.
