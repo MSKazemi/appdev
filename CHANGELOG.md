@@ -4,6 +4,10 @@ Notable changes to AppDev. The project is an experimental alpha; versions follow
 
 ## [Unreleased]
 
+## [0.2.0-alpha] - 2026-11-29
+
+The Brain session is now isolated from the operator's personal Claude Code setup. **Migration:** move a target's Claude permission rules (and any `attribution` setting) from user scope into the target's `.claude/settings.json` or `.claude/settings.local.json`.
+
 ### Fixed
 - In local mode a finished run could keep going for many extra turns. The native `/goal` judge read the goal's merge and main-verification wording as required, rejected the local "prepared or blocked" result and resumed the session ten times in a live pilot. The goal now opens with a completion condition stated per publication mode; local mode says merging, pushing, PRs, remote CI and main verification are not required.
 - When the CLI's final result event carries no text, the monitor saves the Brain's last message as `final-report.md` and says so in the log.
@@ -44,5 +48,6 @@ First tagged alpha. It also includes all earlier launcher, guard, monitor and do
 - Cite the Agent SDK run_id ordering contract at both comparisons in the monitor and agent registry.
 - README notes that `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS` does not cover MCP tasks, so in publish mode a background MCP task can outlive a graceful drain.
 
-[Unreleased]: https://github.com/MSKazemi/appdev/compare/v0.1.0-alpha...HEAD
+[Unreleased]: https://github.com/MSKazemi/appdev/compare/v0.2.0-alpha...HEAD
+[0.2.0-alpha]: https://github.com/MSKazemi/appdev/compare/v0.1.0-alpha...v0.2.0-alpha
 [0.1.0-alpha]: https://github.com/MSKazemi/appdev/releases/tag/v0.1.0-alpha
