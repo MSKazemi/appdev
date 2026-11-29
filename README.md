@@ -37,10 +37,12 @@ Optionally use tmux to keep the foreground session alive across SSH disconnects:
 tmux new -s app-dev
 ```
 
-Start continuous development with three development slots:
+Start a local-first development pilot with three development slots (use two on a constrained development machine):
 ```bash
 ~/projects/aws-dev-pipeline/bin/appdev start 3
 ```
+
+**Publication is now opt-in.** The default prepares changes locally and reads GitHub, without publishing PRs or changing the board. Only use `appdev start 3 --publish` for an application whose existing policies and permissions actually permit automated publication; it never waives human review, CI or branch protections. In particular, keep the YazSes pilot local until its maintainer review requirements are satisfied. Foreground-only operation may reduce parallelism; measure actual concurrency rather than claiming the configured slot count is active.
 
 From another terminal in the same application checkout or one of its linked worktrees:
 ```bash
@@ -67,7 +69,20 @@ The optional GitHub snapshot uses bounded, read-only CLI queries for up to 20 op
 
 Each newly launched run stores `activity.log` (bounded readable lines), `events.jsonl` (raw stdout event stream) and an atomically replaced `progress.json` in the private per-run Git metadata directory. Claude stderr remains on the terminal. Logs may contain sensitive data even when the display omits full tool inputs/results; do not commit, upload or share them without review. Retention is manual; raw log files grow with usage. Claude's exit code is recorded separately from monitor failure, and neither proves verified engineering completion. The monitor observes events only and adds no LLM calls or merge authority.
 
-Stop is a graceful drain request: it writes a per-run marker, does not kill anything, and instructs the Brain to stop claiming new issues while finishing or safely checkpointing already assigned tasks. Follow status and the final transcript. A launcher exit is not proof that all merges passed. Starting again creates a fresh run and reconciles existing work; inspect orphaned workers/PRs before restarting after a crash. Do not run another controller against the same target from another clone/host. The local lock covers only one Git common directory and its linked worktrees. It cannot provide distributed exclusion or detect every orphan after forced termination.
+Stop is a graceful drain request: it writes a per-run marker without killing anything. The guard rejects new native Agent/Task dispatches and unbounded CI watches; the Brain acknowledges and checkpoints existing work. Status reports the guard, drain acknowledgment, local test lock, and final outcome. Pending external CI can be reconciled after restart. A CLI exit code of zero is not success by itself. `CHECKPOINT_RECORDED` is local checkpoint evidence, not proof of merges. `RECOVERY_REQUIRED` (launcher exit 3 if CLI and monitor succeeded) means terminal evidence is missing, stale or incomplete. Older runs without outcome metadata are unverified.
+
+### Recover interrupted work
+
+From the target checkout:
+
+```bash
+../aws-dev-pipeline/bin/appdev status
+../aws-dev-pipeline/bin/appdev recover
+# After confirming old writers are gone and inspecting the inventory:
+../aws-dev-pipeline/bin/appdev start 2 --recover
+```
+
+The `recover` command is read-only and lists worktree HEADs, branches, locks and dirty paths. Starting after an unverified run requires the explicit `--recover` flag. The new run records all existing worktrees and references the previous run. Brain must reconcile that work before claiming replacements. The launcher does not commit, stash, reset, prune or back up file contents automatically; preserve the actual worktrees and inspect orphaned writers first. Do not run another controller against the same target from another clone/host. The local lock covers only one Git common directory and its linked worktrees. It cannot provide distributed exclusion or detect every orphan after forced termination.
 
 If an earlier appdev shell function was installed, remove it or use the absolute path above. Optional shell alias:
 ```bash
@@ -75,7 +90,7 @@ alias appdev="$HOME/projects/aws-dev-pipeline/bin/appdev"
 # Then: appdev start 3; appdev status; appdev stop
 ```
 
-The launcher runs Claude in print mode with /goal and streaming JSON output, rendered by a standard-library monitor into readable activity; raw events are retained privately as described above. It explicitly disables experimental teams, forks, nested agents and advisor via environment flags, sets Haiku as the non-forced default subagent model, and sets the native Agent-tool cap to developer slots + 2. The cap is not a universal process limit. Verify effective settings, real model selection and actual limits. Use normal scoped CLI tools and native parallel subagents, not a permanent team for every role. Three slots is a proposed starting limit; reduce it on constrained hosts and increase only after measurement (the launcher accepts 1-6). Full experimental team mode is an optional separate workflow, not required by this launcher.
+The launcher runs Claude in print mode with /goal and streaming JSON output, rendered by a standard-library monitor into readable activity; raw events are retained privately as described above. It explicitly disables experimental teams, forks, nested agents, advisor and native background tasks/agent view via environment flags and session settings, sets Haiku as the non-forced default subagent model, and sets the native Agent-tool cap to developer slots + 2. The cap is not a universal process limit. Verify effective settings, real model selection and actual limits. Use scoped CLI tools and native foreground subagents, not a permanent team for every role. Actual foreground parallelism depends on Claude Code. Three slots is a proposed starting limit; reduce it on constrained hosts and increase only after measurement (the launcher accepts 1-6). Full experimental team mode is an optional separate workflow, not required by this launcher.
 
 ## What happens
 
@@ -85,18 +100,30 @@ The Brain audits the existing backlog and PRs, sets dependency-aware work packet
 
 GitHub is the source of truth for existing Projects V2, epics, child issues, dependencies, milestones, PRs and CI. The Brain uses authenticated gh/API calls and discovers real board fields, permissions and branch policies before making changes. No separate GitHub service is required. See the [integration contract and live acceptance checklist](docs/DEVELOPMENT_AND_MERGE_WORKFLOW.md#native-github-integration-contract). Projects write access and real target CI behavior have not yet been validated. The launcher delegates GitHub operations to Claude; it is not an independent enforcement engine.
 
-## Graceful shutdown
+## Local test admission and graceful shutdown
 
-RUNNING -> DRAIN_REQUESTED -> finish or checkpoint in-flight work -> verify eligible merges/main -> terminal report -> stop. No new backlog claims during drain. Blockers, unresolved required approvals, pending checks or resource limits are reported rather than forcing unsafe completion. The native goal evaluator and model cooperation are not hard enforcement of drain semantics; the shell marker/locking is deterministic, and the actual agent's adherence still needs real target testing. The session can pause/exit on limits or errors. Neither tmux nor the launcher guarantees unattended restart or exactly-once work across VM failure.
+All admitted local test commands share a Git-common-directory lock. For example, from a Python application's intended worktree:
+
+```bash
+/path/to/aws-dev-pipeline/bin/appdev test -- uv run pytest tests/test_example.py
+```
+
+The command hook denies recognized direct test invocations (e.g. `pytest`, `uv run pytest`, `python -m pytest`, common package test commands) and points to this wrapper. The wrapper waits up to 120 seconds to acquire the lock, exits 75 on acquisition timeout, and otherwise returns the test command's status. It serializes test commands, not subprocesses inside one suite; select test-worker counts appropriate to the host. A test command can still be interrupted by CLI/OS limits. Use targeted tests and existing CI whenever the target permits; never skip mandatory local tests.
+
+`RUNNING` -> `DRAIN_REQUESTED` -> guard observation -> `DRAIN_ACKNOWLEDGED` (Brain calls `ack`) -> complete/checkpoint admitted work -> final checkpoint and Stop hook -> `CHECKPOINT_RECORDED` or `RECOVERY_REQUIRED`. No automatic process killing. The hook rejects ordinary new Agent/Task dispatches after the request, disables selected alternative background paths and requires known CI watches to use a 30/60-second foreground timeout before drain. During drain use CI snapshots and record pending jobs instead of watching. `before.json`, `checkpoint.json`, `after.json` and `outcome.json` retain worktree metadata and the reported recovery note in the private run directory. Subsequent tool calls invalidate a terminal checkpoint; interrupted task events remain sticky in the monitor.
+
+The launcher uses session-specific `--settings` with command hooks, without modifying target or user settings or auto-approving tools. Check that status shows `Guard: startup observed` on a new run. These controls are not an OS security sandbox or an exhaustive shell parser. Arbitrary scripts, indirect commands, other sessions, manual terminal activity, unmanaged MCP operations and managed settings may bypass or restrict them. Local mode denies recognized Git/GitHub writes and MCP calls, but it is not credential isolation. Do not use the launcher as a security boundary or on untrusted repositories. A successful checkpoint compares worktree HEAD/status metadata, not content hashes or copies. An API error, CLI hook continuation limit, crash or VM failure can still interrupt work. Missing final evidence produces an unverified outcome rather than a false graceful success. A live test must validate hook firing, model routing, permissions, foreground concurrency and actual shutdown behavior.
 
 ## Files
 
 | File | Purpose |
 | --- | --- |
 | [AUTONOMOUS_DEVELOPMENT_MASTER_PROMPT.md](AUTONOMOUS_DEVELOPMENT_MASTER_PROMPT.md) | Canonical enterprise operating instructions |
-| [bin/appdev](bin/appdev) | Read-only check/start/status/logs/graceful-stop launcher |
+| [bin/appdev](bin/appdev) | Check/start/status/logs/stop/recover/test launcher |
+| [bin/appdev_guard.py](bin/appdev_guard.py) | Session hook, test admission and checkpoint outcome controls |
 | [bin/appdev_monitor.py](bin/appdev_monitor.py) | Local event rendering and best-effort progress snapshot |
-| [tests/test_appdev.sh](tests/test_appdev.sh) | Offline launcher smoke tests |
+| [tests/test_appdev.sh](tests/test_appdev.sh) | Offline launcher regression tests |
+| [tests/test_appdev_guard.py](tests/test_appdev_guard.py) | Cross-worktree lock and guard regression tests |
 | [FINAL_READINESS_REVIEW.md](docs/FINAL_READINESS_REVIEW.md) | Tested readiness, known limitations and first live pilot |
 | [ENTERPRISE_STAGED_TESTING.md](docs/ENTERPRISE_STAGED_TESTING.md) | Test tiers, CI sharding, risk gates and measurement |
 | [Agent team architecture](docs/AGENT_TEAM_ARCHITECTURE.md) | Extended roles and optional team design |
@@ -110,10 +137,13 @@ RUNNING -> DRAIN_REQUESTED -> finish or checkpoint in-flight work -> verify elig
 Run offline wrapper tests without a live Claude subscription or GitHub mutation:
 ```bash
 bash ~/projects/aws-dev-pipeline/tests/test_appdev.sh
+python3 ~/projects/aws-dev-pipeline/tests/test_appdev_guard.py
 ```
 
-Final review: ready for a controlled pilot, not production-certified. Bash syntax and expanded offline tests passed for read-only preflight, invalid auth/version/provider/target and argument guards, command/model/cap/goal construction, duplicate launcher exclusion across linked worktrees, cooperative marker creation and idempotent drain, separate run records, exit-code propagation and prompt-repository self-target guard. These tests use a fake CLI; they do not prove Claude's real scheduling, permissions, model selection, compliance with drain or CI/merge behavior. First live pilot: a disposable authorized repository with multiple independent issues, existing CI and a stop request while work/CI is active. Verify that no new issues are claimed, current work is safely finished or checkpointed, and main remains healthy. Measure throughput and resource use. Then use real applications and scale cautiously.
+Issue #1 hardening: all 10 offline launcher regression groups and all 3 guard tests passed on Linux, including cross-worktree test serialization, failure release, dispatch denial after drain, publication hold, bounded CI watch, stale checkpoint and exit-zero interrupted/missing-checkpoint scenarios. These are local/simulated tests, not live Claude/GitHub acceptance. Ready for a controlled recovery pilot, not production-certified. Bash syntax and expanded offline tests passed for read-only preflight, invalid auth/version/provider/target and argument guards, command/model/cap/goal construction, duplicate launcher exclusion across linked worktrees, cooperative marker creation and idempotent drain, separate run records, exit-code propagation and prompt-repository self-target guard. These tests use a fake CLI; they do not prove Claude's real scheduling, permissions, model selection, compliance with drain or CI/merge behavior. First live pilot: a disposable authorized repository with multiple independent issues, existing CI and a stop request while work/CI is active. Verify that no new issues are claimed, current work is safely finished or checkpointed, and main remains healthy. Measure throughput and resource use. Then use real applications and scale cautiously.
 
 No target application CI, branch protection, VM, credentials or billing settings changed. Prior docs remain optional references; the master prompt and this README take precedence. Keep this shared repository on main. More automation is justified only by observed problems, not as an initial requirement.
 
 Official references: [Claude Code /goal](https://code.claude.com/docs/en/goal), [CLI reference](https://code.claude.com/docs/en/cli-reference), [subagents](https://code.claude.com/docs/en/sub-agents), [permission modes](https://code.claude.com/docs/en/permission-modes).
+
+Native controls reference: [Claude Code environment variables](https://code.claude.com/docs/en/env-vars), [subagents](https://code.claude.com/docs/en/sub-agents), [command hooks and Stop evidence](https://code.claude.com/docs/en/hooks), [session settings](https://code.claude.com/docs/en/settings). Previous research/observations are historical; this README and the updated master prompt describe the current runtime.

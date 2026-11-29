@@ -1,0 +1,318 @@
+#!/usr/bin/env python3
+"""Session-local admission and conservative shutdown evidence; not a sandbox."""
+import fcntl
+import json
+import os
+from pathlib import Path
+import shlex
+import subprocess
+import sys
+import time
+
+INTERRUPTED = {"killed", "stopped", "cancelled", "canceled"}
+TERMINAL = INTERRUPTED | {"completed", "failed"}
+SPAWN = {"Agent", "Task"}
+UNSUPPORTED = {"Workflow", "Monitor", "TeamCreate", "CronCreate", "ScheduleWakeup", "PowerShell"}
+
+
+def load(path):
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def save(path, data):
+    tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
+    tmp.write_text(json.dumps(data, ensure_ascii=True) + "\n", encoding="utf-8")
+    tmp.replace(path)
+
+
+def git(root, *args):
+    env = dict(os.environ, GIT_OPTIONAL_LOCKS="0")
+    return subprocess.check_output(["git", "-C", str(root), *args], env=env,
+                                   stderr=subprocess.DEVNULL, timeout=30)
+
+
+def inventory(root):
+    """Record refs and dirty paths, not file contents; never modify a checkout."""
+    result = []
+    for record in git(root, "worktree", "list", "--porcelain", "-z").split(b"\0\0"):
+        fields = {}
+        for field in record.split(b"\0"):
+            if field:
+                key, _, value = field.partition(b" ")
+                fields[os.fsdecode(key)] = os.fsdecode(value)
+        if "worktree" not in fields:
+            continue
+        row = {"path": fields["worktree"], "head": fields.get("HEAD", "unknown"),
+               "branch": fields.get("branch", "detached"), "locked": "locked" in fields,
+               "prunable": "prunable" in fields}
+        try:
+            row["changes"] = [os.fsdecode(x) for x in git(row["path"], "status", "--porcelain=v1", "-z", "--untracked-files=normal").split(b"\0") if x]
+        except (OSError, subprocess.SubprocessError):
+            row["error"] = "worktree status unavailable"
+        result.append(row)
+    if not result:
+        raise ValueError("empty worktree inventory")
+    return result
+
+
+def describe(rows):
+    for row in rows:
+        print(f'{row["path"]} | {row["head"][:12]} | {row["branch"]} | '
+              f'{row.get("error") or str(len(row.get("changes", []))) + " status entries"}'
+              + (" | locked" if row["locked"] else ""))
+        for line in row.get("changes", [])[:20]:
+            print("  " + repr(line))
+
+
+def configure(run, launcher, root, publication):
+    before = inventory(root)
+    if any("error" in row for row in before):
+        raise ValueError("worktree inventory incomplete; inspect appdev recover")
+    save(run / "before.json", {"worktrees": before})
+    save(run / "config.json", {"root": str(root), "publication": publication})
+    command = shlex.join([sys.executable, str(Path(__file__).resolve()), "hook", str(run), str(launcher)])
+    hooks = {event: [{"hooks": [{"type": "command", "command": command, "timeout": 15}]}]
+             for event in ("SessionStart", "PreToolUse", "Stop")}
+    save(run / "settings.json", {"hooks": hooks, "env": {"CLAUDE_CODE_DISABLE_BACKGROUND_TASKS": "1", "CLAUDE_CODE_DISABLE_AGENT_VIEW": "1"}})
+
+
+def deny(reason):
+    return {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": reason}}
+
+
+def shell_segments(command):
+    lexer = shlex.shlex(command, posix=True, punctuation_chars=";&|<>()\n")
+    lexer.whitespace = " \t\r"
+    lexer.whitespace_split = True
+    lexer.commenters = ""
+    parts, part = [], []
+    for token in lexer:
+        if token and all(c in ";&|<>()\n" for c in token):
+            if part:
+                parts.append(part)
+                part = []
+            if token == "&":
+                raise ValueError("shell background jobs are disabled")
+        else:
+            part.append(token)
+    if part:
+        parts.append(part)
+    return parts
+
+
+def names(tokens):
+    return [Path(x).name for x in tokens]
+
+
+def recognized_test(tokens):
+    n = names(tokens)
+    if not n:
+        return False
+    if n[0] in {"grep", "rg", "cat", "sed", "head", "tail", "echo", "printf", "git"}:
+        return False
+    if any(x in {"pytest", "py.test", "unittest", "tox", "nox", "ctest", "jest", "vitest", "rspec"} for x in n):
+        return True
+    return any(x in {"npm", "pnpm", "yarn", "bun", "make", "go", "cargo", "dotnet", "mvn", "gradle", "gradlew", "bazel", "playwright"} for x in n) and any(x == "test" or x.startswith("test:") for x in n)
+
+
+def remote_write(tokens):
+    n = names(tokens)
+    if "git" in n and "push" in n:
+        return True
+    if "gh" in n:
+        if "api" in n:
+            # Permit ordinary GET requests; GraphQL and requests with bodies are
+            # intentionally excluded in local mode, even if they might be reads.
+            return "graphql" in n or any(x in {"-f", "-F", "--field", "--raw-field", "--input", "-X", "--method"} or x.startswith(("--field=", "--raw-field=", "--input=", "--method=", "-X", "-f", "-F")) for x in tokens)
+        return any(x in {"create", "edit", "merge", "close", "reopen", "ready", "review", "comment", "delete", "archive", "add", "remove", "item-add", "item-edit", "item-delete", "item-archive", "field-create", "field-delete", "dispatch", "rerun", "cancel", "enable", "disable", "upload", "sync", "update"} for x in n[1:])
+    return False
+
+
+def pretool(data, run, launcher):
+    tool = data.get("tool_name")
+    args = data.get("tool_input")
+    if not isinstance(tool, str) or not isinstance(args, dict):
+        return deny("Malformed tool event; no admission")
+    drain = (run / "drain.request").exists()
+    if tool in UNSUPPORTED or args.get("run_in_background"):
+        return deny("Use foreground tools only; background task paths are disabled for safe draining")
+    if drain and tool in SPAWN:
+        return deny("Drain requested: no new worker dispatch; checkpoint work and pending CI")
+    if load(run / "config.json").get("publication") != "publish" and tool.startswith("mcp__"):
+        return deny("Local-only run: use native read-only Git/GitHub CLI operations, not MCP tools")
+    if tool != "Bash":
+        return {}
+    command = args.get("command")
+    if not isinstance(command, str):
+        return deny("Missing Bash command")
+    try:
+        parts = shell_segments(command)
+    except ValueError:
+        return deny("Use a simple foreground command, without shell background jobs")
+    # The supported wrapper invocation is deliberately a single argv command.
+    wrapped = (len(parts) == 1 and len(parts[0]) > 3 and parts[0][:3] == [str(launcher), "test", "--"]
+               and not any(c in command for c in ";&|<>\n`$") )
+    if wrapped:
+        # Do not let the wrapper become a route around publication checks.
+        if parts[0][3:] and remote_write(parts[0][3:]):
+            return deny("The test wrapper cannot perform GitHub writes")
+        return {}
+    for part in parts:
+        n = names(part)
+        watching_ci = "gh" in n and (("run" in n and "watch" in n) or ("checks" in n and "--watch" in part))
+        if watching_ci and (drain or len(part) < 3 or n[0] != "timeout" or part[1] not in {"30s", "60s", "30", "60"} or n[2] != "gh"):
+            return deny("Use a CI status snapshot; before drain, a foreground timeout 60s gh ... watch is permitted. During drain record pending CI instead of waiting.")
+        if any(x in {"claude", "nohup", "setsid", "tmux", "screen"} for x in names(part)[:1]):
+            return deny("Do not launch separate sessions or detached jobs")
+        if recognized_test(part):
+            return deny(f"Run tests via {shlex.quote(str(launcher))} test -- <command> in the intended worktree")
+        if load(run / "config.json").get("publication") != "publish" and remote_write(part):
+            return deny("Local-only run: retain changes locally; do not publish or mutate GitHub")
+    return {}
+
+
+def hook(run, launcher, data):
+    event = data.get("hook_event_name")
+    # Match the launcher's stop/start serialization. Admission before the
+    # marker is considered already admitted work, even if actual launch is later.
+    with (run.parent / "control.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        drain = (run / "drain.request").exists()
+        if drain and not (run / "drain.observed").exists():
+            save(run / "drain.observed", {"time": time.time(), "event": event})
+        if event == "SessionStart":
+            save(run / "guard.ready", {"time": time.time()})
+            return {"hookSpecificOutput": {"hookEventName": event, "additionalContext": f"Appdev guard active. Use {shlex.quote(str(launcher))} test -- COMMAND for all local tests; use appdev ack on drain and appdev checkpoint REASON NOTE before stopping. Never bypass these controls."}}
+        if event == "PreToolUse":
+            (run / "stop.json").unlink(missing_ok=True)
+            if (run / "checkpoint.json").exists():
+                (run / "checkpoint.stale").touch()
+            result = pretool(data, run, launcher)
+            if drain and not result and not (run / "drain.ack").exists():
+                result = {"hookSpecificOutput": {"hookEventName": event, "additionalContext": "Drain requested. Freeze claims, run appdev ack, finish/checkpoint already admitted work; no new agents."}}
+            return result
+        if event == "Stop":
+            background = data.get("background_tasks")
+            crons = data.get("session_crons")
+            checkpoint = load(run / "checkpoint.json")
+            ack = load(run / "drain.ack")
+            if not isinstance(background, list) or background or (crons is not None and crons != []):
+                reason = "Background task registry is unavailable or not empty. Collect existing results and checkpoint; do not start more work."
+            elif drain and (not ack or checkpoint.get("reason") != "drained" or checkpoint.get("time", 0) < (run / "drain.request").stat().st_mtime):
+                reason = "Drain requires appdev ack and appdev checkpoint drained NOTE after finishing or recording all pending work."
+            elif (run / "checkpoint.stale").exists() or checkpoint.get("reason") not in {"finished", "blocked", "drained"}:
+                reason = "Before stopping, finish the eligible backlog or record blockers and run appdev checkpoint finished|blocked NOTE."
+            else:
+                save(run / "stop.json", {"time": time.time(), "no_background": True})
+                return {}
+            save(run / "stop.json", {"time": time.time(), "no_background": False, "reason": reason})
+            return {"decision": "block", "reason": reason}
+        return {}
+
+
+def finalize(run, root, rc, monitor_rc):
+    reasons = []
+    try:
+        with (run.parent / "test.lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        reasons.append("local test admission lock still held or unavailable")
+    try:
+        after = inventory(root)
+        save(run / "after.json", {"worktrees": after})
+        if any("error" in x for x in after):
+            reasons.append("worktree inventory incomplete")
+    except (OSError, ValueError, subprocess.SubprocessError):
+        after = None
+        reasons.append("worktree inventory failed")
+    cp = load(run / "checkpoint.json")
+    stop = load(run / "stop.json")
+    progress = load(run / "progress.json")
+    if rc or monitor_rc:
+        reasons.append("CLI or monitor failed")
+    if not (run / "guard.ready").is_file():
+        reasons.append("session guard startup not observed")
+    if not cp or not cp.get("note") or cp.get("worktrees") != after or (run / "checkpoint.stale").exists():
+        reasons.append("missing or stale worktree checkpoint")
+    if stop.get("no_background") is not True or stop.get("time", 0) < cp.get("time", 0):
+        reasons.append("no final empty-task Stop evidence")
+    tasks = progress.get("tasks")
+    if not isinstance(tasks, dict) or any(t.get("status") not in TERMINAL for t in tasks.values()) or progress.get("unparsed", 0):
+        reasons.append("task telemetry missing, incomplete, or non-terminal")
+    if progress.get("interrupted"):
+        reasons.append("interrupted task events observed; reconcile tests/workers")
+    if (run / "drain.request").exists():
+        if not (run / "drain.ack").is_file() or cp.get("reason") != "drained" or cp.get("time", 0) < (run / "drain.request").stat().st_mtime:
+            reasons.append("drain not acknowledged/checkpointed")
+    elif cp.get("reason") not in {"finished", "blocked"}:
+        reasons.append("missing terminal reason")
+    outcome = "RECOVERY_REQUIRED" if reasons else "CHECKPOINT_RECORDED"
+    save(run / "outcome.json", {"outcome": outcome, "reasons": reasons, "checkpoint_reason": cp.get("reason"), "time": time.time()})
+    print(outcome + (": " + "; ".join(reasons) if reasons else " (local evidence only; not verified merges)"))
+    return 3 if reasons else 0
+
+
+def main():
+    if len(sys.argv) < 3:
+        sys.exit("usage: appdev_guard.py ACTION PATH [ARGS]")
+    action, *argv = sys.argv[1:]
+    os.umask(0o077)
+    if action == "inventory":
+        describe(inventory(Path(argv[0])))
+        return 0
+    run = Path(argv[0])
+    if action == "configure":
+        configure(run, Path(argv[1]), Path(argv[2]), argv[3])
+    elif action == "hook":
+        try:
+            data = json.load(sys.stdin)
+            if not isinstance(data, dict):
+                raise ValueError("invalid hook input")
+            print(json.dumps(hook(run, Path(argv[1]), data)))
+        except (ValueError, OSError):
+            print("appdev guard failed; do not proceed", file=sys.stderr)
+            return 2
+    elif action == "ack":
+        if not (run / "drain.request").is_file():
+            sys.exit("No drain request to acknowledge")
+        save(run / "drain.ack", {"time": time.time()})
+        print("DRAIN_ACKNOWLEDGED (Brain recorded acknowledgement)")
+    elif action == "checkpoint":
+        reason, note = argv[1:]
+        if reason not in {"finished", "blocked", "drained"} or not note.strip() or len(note) > 12000:
+            sys.exit("checkpoint requires finished|blocked|drained and a concise note")
+        rows = inventory(Path(load(run / "config.json")["root"]))
+        if any("error" in row for row in rows):
+            sys.exit("Cannot checkpoint incomplete worktree inventory")
+        save(run / "checkpoint.json", {"time": time.time(), "reason": reason, "note": note, "worktrees": rows})
+        (run / "checkpoint.stale").unlink(missing_ok=True)
+        print("Checkpoint recorded; no files committed or reset")
+    elif action == "finalize":
+        return finalize(run, Path(argv[1]), int(argv[2]), int(argv[3]))
+    elif action == "status":
+        config = load(run / "config.json")
+        if config:
+            print("Publication: " + config["publication"])
+            print("Guard: " + ("startup observed" if (run / "guard.ready").exists() else "not observed"))
+        if (run / "drain.request").exists():
+            print("Drain: " + ("ACKNOWLEDGED" if (run / "drain.ack").exists() else "OBSERVED_BY_HOOK" if (run / "drain.observed").exists() else "REQUESTED; not acknowledged"))
+        result = load(run / "outcome.json")
+        if result:
+            print("Outcome: " + result["outcome"])
+            for reason in result["reasons"]:
+                print("  " + reason)
+        elif (run / "exit-code").exists():
+            print("Outcome: UNVERIFIED (legacy or incomplete finalization)")
+        if (run / "checkpoint.json").exists():
+            print("Checkpoint: " + str(run / "checkpoint.json"))
+    else:
+        sys.exit("unknown guard command")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

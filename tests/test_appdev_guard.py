@@ -1,0 +1,119 @@
+#!/usr/bin/env python3
+"""Offline tests of the exact guard settings/commands and local admission lock."""
+import importlib.util
+import json
+import os
+from pathlib import Path
+import shlex
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+
+BASE = Path(__file__).resolve().parents[1]
+LAUNCHER = BASE / "bin/appdev"
+SPEC = importlib.util.spec_from_file_location("guard", BASE / "bin/appdev_guard.py")
+G = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(G)
+
+
+class GuardTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory(prefix="appdev guard ")
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name) / "root"
+        self.linked = Path(self.temp.name) / "linked"
+        subprocess.run(["git", "init", "-q", "-b", "main", str(self.root)], check=True)
+        self.git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-q", "--allow-empty", "-m", "initial")
+        self.git("worktree", "add", "-q", "-b", "worker", str(self.linked))
+        self.run = self.root / ".git/appdev/run.test"
+        self.run.mkdir(parents=True)
+        G.configure(self.run, LAUNCHER, self.root, "local")
+        self.settings = G.load(self.run / "settings.json")
+
+    def git(self, *args):
+        return subprocess.run(["git", "-C", str(self.root), *args], check=True, capture_output=True)
+
+    def hook(self, event, **fields):
+        command = self.settings["hooks"][event][0]["hooks"][0]["command"]
+        res = subprocess.run(shlex.split(command), input=json.dumps({"hook_event_name": event, **fields}), text=True, capture_output=True, check=True)
+        return json.loads(res.stdout)
+
+    def tool(self, tool, **args):
+        return self.hook("PreToolUse", tool_name=tool, tool_input=args)
+
+    def denied(self, tool, **args):
+        return self.tool(tool, **args).get("hookSpecificOutput", {}).get("permissionDecision") == "deny"
+
+    def test_test_admission_and_publication(self):
+        for command in ("uv run pytest tests/ -n 2", "python -m pytest", "cd /tmp && pytest tests", "echo hi\npytest tests", "make test", "go test ./...", "npm run test:unit"):
+            self.assertTrue(self.denied("Bash", command=command), command)
+        self.assertFalse(self.denied("Bash", command="git grep pytest"))
+        prefix = shlex.quote(str(LAUNCHER)) + " test -- "
+        self.assertFalse(self.denied("Bash", command=prefix + "uv run pytest tests/test_a.py"))
+        self.assertTrue(self.denied("Bash", command=prefix + "pytest tests && pytest tests"))
+        self.assertTrue(self.denied("Bash", command="git -C /tmp push origin main"))
+        self.assertTrue(self.denied("Bash", command="gh pr create --draft"))
+        self.assertTrue(self.denied("Bash", command="gh api -X POST repos/example/test/issues"))
+        self.assertFalse(self.denied("Bash", command="gh pr list"))
+        self.assertTrue(self.denied("Bash", command="gh run watch 123"))
+        self.assertFalse(self.denied("Bash", command="timeout 60s gh run watch 123"))
+        self.assertTrue(self.denied("mcp__github__create_pull_request"))
+        G.configure(self.run, LAUNCHER, self.root, "publish")
+        self.assertFalse(self.denied("Bash", command="gh pr create"))
+
+    def test_drain_gate(self):
+        self.hook("SessionStart")
+        self.assertFalse(self.denied("Agent", prompt="Implement"))
+        self.assertTrue(self.denied("Agent", run_in_background=True))
+        self.assertTrue(self.denied("Bash", command="sleep 2 &"))
+        (self.run / "drain.request").touch()
+        self.assertTrue(self.denied("Agent", prompt="new task"))
+        self.assertTrue((self.run / "drain.observed").exists())
+        self.assertFalse((self.run / "drain.ack").exists())
+        self.assertFalse(self.denied("Bash", command="git status --short"))
+        self.assertTrue(self.denied("Bash", command="timeout 60s gh pr checks 123 --watch"))
+        self.assertEqual(self.hook("Stop", background_tasks=[])['decision'], "block")
+        G.save(self.run / "drain.ack", {"time": time.time()})
+        G.save(self.run / "checkpoint.json", {"time": time.time(), "reason": "drained", "note": "pending CI", "worktrees": G.inventory(self.root)})
+        self.assertEqual(self.hook("Stop", background_tasks=[{"id": "test"}])['decision'], "block")
+        self.assertEqual(self.hook("Stop" )['decision'], "block")
+        self.assertEqual(self.hook("Stop", background_tasks=[], session_crons=[]), {})
+        G.save(self.run / "progress.json", {"tasks": {}, "interrupted": False, "unparsed": 0})
+        self.assertEqual(G.finalize(self.run, self.root, 0, 0), 0)
+        self.assertEqual(G.load(self.run / "outcome.json")["outcome"], "CHECKPOINT_RECORDED")
+        # A later tool call invalidates the terminal checkpoint, even if the status paths are unchanged.
+        self.tool("Bash", command="git status --short")
+        self.assertEqual(self.hook("Stop", background_tasks=[])['decision'], "block")
+        self.assertEqual(G.finalize(self.run, self.root, 0, 0), 3)
+        (self.run / "checkpoint.stale").unlink()
+        self.hook("Stop", background_tasks=[])
+        # A later edit invalidates the inventory; no deletion or mutation by finalizer.
+        (self.linked / "unfinished.py").write_text("unfinished\n")
+        self.assertEqual(G.finalize(self.run, self.root, 0, 0), 3)
+        self.assertTrue((self.linked / "unfinished.py").exists())
+        self.assertIn("?? unfinished.py", next(x for x in G.inventory(self.root) if x["path"] == str(self.linked))["changes"])
+        # Even with a new checkpoint, cancellation is not green evidence.
+        G.save(self.run / "checkpoint.json", {"time": time.time(), "reason": "drained", "note": "pending CI", "worktrees": G.inventory(self.root)})
+        self.hook("Stop", background_tasks=[])
+        G.save(self.run / "progress.json", {"tasks": {}, "interrupted": True, "unparsed": 0})
+        self.assertEqual(G.finalize(self.run, self.root, 0, 0), 3)
+
+    def test_cross_worktree_lock(self):
+        sentinel = Path(self.temp.name) / "busy"
+        output = Path(self.temp.name) / "order"
+        program = "import os,sys,time; p,o=sys.argv[1:]; fd=os.open(p,os.O_CREAT|os.O_EXCL|os.O_WRONLY); os.close(fd); open(o,'a').write('start\\n'); time.sleep(.35); open(o,'a').write('end\\n'); os.unlink(p)"
+        args = [str(LAUNCHER), "test", "--", sys.executable, "-c", program, str(sentinel), str(output)]
+        first = subprocess.Popen(args, cwd=self.root)
+        second = subprocess.Popen(args, cwd=self.linked)
+        self.assertEqual(first.wait(timeout=10), 0)
+        self.assertEqual(second.wait(timeout=10), 0)
+        self.assertEqual(output.read_text().splitlines(), ["start", "end", "start", "end"])
+        failed = subprocess.run([str(LAUNCHER), "test", "--", "false"], cwd=self.root)
+        self.assertEqual(failed.returncode, 1)
+        self.assertEqual(subprocess.run([str(LAUNCHER), "test", "--", "true"], cwd=self.linked).returncode, 0)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

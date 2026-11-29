@@ -7,7 +7,8 @@ import sys
 import time
 
 
-TERMINAL = {"completed", "failed", "stopped", "killed"}
+INTERRUPTED = {"stopped", "killed", "cancelled", "canceled"}
+TERMINAL = INTERRUPTED | {"completed", "failed"}
 
 
 def clean(value, limit=240):
@@ -31,7 +32,7 @@ def timestamp():
 class Observer:
     def __init__(self):
         self.data = {"events": 0, "tool_calls": 0, "agent_requests": 0,
-                     "tool_errors": 0, "unparsed": 0, "brain_model": "unknown",
+                     "tool_errors": 0, "unparsed": 0, "interrupted": False, "brain_model": "unknown",
                      "child_models": [], "tasks": {}, "last_activity": None,
                      "last_action": "Waiting for first event", "result": "not reported"}
 
@@ -100,6 +101,8 @@ class Observer:
             elif subtype == "task_progress" and task.get("status") not in TERMINAL:
                 state = "running"
             task["status"] = state or task.get("status", "unknown")
+            if task["status"] in INTERRUPTED:
+                d["interrupted"] = True
             task["last_tool"] = clean(event.get("last_tool_name"), 80) or task.get("last_tool", "")
             task["updated"] = time.time()
             d["tasks"][task_id] = task
@@ -198,6 +201,8 @@ def summary(run):
     for task in sorted(active + sorted(ended, key=lambda x: x["updated"], reverse=True)[:3], key=lambda x: x["status"] in TERMINAL)[:12]:
         print(f'  {task["status"]:10} {task["kind"]}: {task["description"]}' + (f' [{task["last_tool"]}]' if task["last_tool"] else ""))
     print("Last result: " + d["result"])
+    if d.get("interrupted"):
+        print("Interrupted task events observed (not successful test evidence)")
     if d["unparsed"]:
         print(f'Unparsed stream lines: {d["unparsed"]}')
     return 0

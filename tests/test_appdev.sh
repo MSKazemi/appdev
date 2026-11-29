@@ -24,12 +24,36 @@ printf '%s\n' "$@" > "$APPDEV_DRAIN_FILE.args"
 [[ "$CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH" == 1 && "$CLAUDE_CODE_FORK_SUBAGENT" == 0 ]]
 [[ "$CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS" == "$((APPDEV_MAX_DEVELOPERS+2))" ]]
 [[ "$CLAUDE_CODE_SUBAGENT_MODEL" == haiku && "$CLAUDE_CODE_SUBAGENT_MODEL_FORCE" == 0 ]]
+[[ "$CLAUDE_CODE_DISABLE_BACKGROUND_TASKS" == 1 && "$CLAUDE_CODE_DISABLE_AGENT_VIEW" == 1 ]]
+settings=''
+while [[ $# -gt 0 ]]; do
+  if [[ $1 == --settings ]]; then settings=$2; break; fi
+  shift
+done
+[[ -s "$settings" ]]
+run_hook() {
+  python3 -c 'import json,shlex,subprocess,sys; cfg=json.load(open(sys.argv[1])); command=cfg["hooks"][sys.argv[2]][0]["hooks"][0]["command"]; p=subprocess.run(shlex.split(command),input=sys.stdin.read(),text=True,capture_output=True,check=True); print(p.stdout.strip())' "$settings" "$1"
+}
+printf '%s' '{"hook_event_name":"SessionStart"}' | run_hook SessionStart >/dev/null
+
 printf '%s\n' "$APPDEV_MAX_DEVELOPERS" > "$APPDEV_DRAIN_FILE.slots"
 printf '%s\n' '{"type":"system","subtype":"init","model":"claude-sonnet-test"}' '{"type":"assistant","message":{"model":"claude-sonnet-test","content":[{"type":"tool_use","name":"Agent","input":{"description":"Implement issue 1","model":"haiku","prompt":"SECRET_PROMPT"}}]}}' '{"type":"system","subtype":"task_started","task_id":"worker1","task_type":"local_agent","description":"Implement issue 1"}' '{"type":"assistant","parent_tool_use_id":"agent1","message":{"model":"claude-haiku-test","content":[{"type":"tool_use","name":"Bash","input":{"description":"Run targeted tests","command":"SECRET_COMMAND"}}]}}' '{"type":"user","message":{"content":[{"type":"tool_result","content":"SECRET_RESULT"}]}}'
 : > "$APPDEV_DRAIN_FILE.ready"
 for ((i=0;i<200;i++)); do
   if [[ -f "$APPDEV_DRAIN_FILE" ]]; then
     sleep 0.4
+    if [[ ${FAKE_INTERRUPTED:-0} == 1 ]]; then
+      printf '%s\n' '{"type":"system","subtype":"task_updated","task_id":"worker1","patch":{"status":"killed"}}' '{"type":"result","subtype":"success"}'
+      exit 0
+    fi
+    if [[ ${FAKE_NO_CHECKPOINT:-0} == 1 ]]; then
+      printf '%s\n' '{"type":"system","subtype":"task_notification","task_id":"worker1","status":"completed"}' '{"type":"result","subtype":"success"}'
+      exit 0
+    fi
+    "$APPDEV_LAUNCHER" ack >&2
+    "$APPDEV_LAUNCHER" checkpoint drained 'Fake CI pending; worker changes preserved.' >&2
+    stop_result=$(printf '%s' '{"hook_event_name":"Stop","background_tasks":[],"session_crons":[]}' | run_hook Stop)
+    [[ $stop_result == '{}' ]]
     printf '%s\n' '{"type":"system","subtype":"task_notification","task_id":"worker1","status":"completed"}' '{"type":"result","subtype":"success","result":"fake worker completed drain"}'
     exit "${FAKE_EXIT:-0}"
   fi
@@ -133,7 +157,7 @@ printf 'PASS launch contract and shared worktree lock\n'
 bash "$appdev" stop >/dev/null
 wait "$pid"; pid=''
 [[ $(cat "$run1/exit-code") == 0 && $(cat "$run1/monitor-exit-code") == 0 ]]
-[[ $(bash "$appdev" status) == NOT_RUNNING*'Reported non-terminal tasks: 0'* ]]
+[[ $(bash "$appdev" status) == NOT_RUNNING*'Outcome: CHECKPOINT_RECORDED'*'Reported non-terminal tasks: 0'* ]]
 [[ $(bash "$appdev" logs) == *'fake worker completed drain'* ]]
 printf 'PASS cooperative stop and exit recording\n'
 FAKE_EXIT=17 bash "$appdev" start 1 > "$work/second.log" 2>&1 & pid=$!
@@ -147,13 +171,38 @@ bash "$appdev" drain >/dev/null
 rc=0; wait "$pid" || rc=$?; pid=''
 [[ $rc == 17 && $(cat "$run2/exit-code") == 17 && $(cat "$run2/monitor-exit-code") == 0 ]]
 printf 'PASS new run isolation and failure propagation\n'
+# A process that exits zero after killing an active test is not a successful drain.
+expect_fail bash "$appdev" start 1
+FAKE_INTERRUPTED=1 bash "$appdev" start 1 --recover > "$work/interrupted.log" 2>&1 & pid=$!
+for ((i=0;i<200;i++)); do
+  if [[ $(cat "$state/current") != "${run2##*/}" ]]; then break; fi
+  sleep 0.05
+done
+run3=$(wait_ready)
+bash "$appdev" stop >/dev/null
+rc=0; wait "$pid" || rc=$?; pid=''
+[[ $rc == 3 && $(cat "$run3/exit-code") == 0 ]]
+[[ $(bash "$appdev" status) == NOT_RUNNING*'Outcome: RECOVERY_REQUIRED'*'Interrupted task events observed'* ]]
+expect_fail bash "$appdev" start 1
+printf 'PASS zero CLI exit with interrupted work requires recovery\n'
+FAKE_NO_CHECKPOINT=1 bash "$appdev" start 1 --recover > "$work/no-checkpoint.log" 2>&1 & pid=$!
+for ((i=0;i<200;i++)); do
+  if [[ $(cat "$state/current") != "${run3##*/}" ]]; then break; fi
+  sleep 0.05
+done
+run4=$(wait_ready)
+bash "$appdev" stop >/dev/null
+rc=0; wait "$pid" || rc=$?; pid=''
+[[ $rc == 3 && $(cat "$run4/exit-code") == 0 ]]
+[[ $(bash "$appdev" status) == NOT_RUNNING*'Outcome: RECOVERY_REQUIRED'*'missing or stale worktree checkpoint'* ]]
+printf 'PASS zero CLI exit without checkpoint requires recovery\n'
 git remote set-url origin git@github.com:MSKazemi/aws-dev-pipeline.git
 git remote set-url --push origin git@github.com:MSKazemi/aws-dev-pipeline.git
 expect_fail bash "$appdev" start
-printf 'PASS pipeline self-target guard\n'
+printf 'PASS pipeline self-target guard\n' 
 # Simulate a pre-monitor run record: status/stop remain compatible.
-mv "$run2/progress.json" "$run2/progress.saved"
-mv "$run2/activity.log" "$run2/activity.saved"
+mv "$run4/progress.json" "$run4/progress.saved"
+mv "$run4/activity.log" "$run4/activity.saved"
 [[ $(bash "$appdev" status) == NOT_RUNNING*'Telemetry: unavailable'* ]]
 [[ $(bash "$appdev" logs) == 'No log yet'* ]]
 printf 'PASS backward-compatible status and missing-log handling\n'

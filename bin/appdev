@@ -4,11 +4,24 @@ set -euo pipefail
 umask 077
 
 die() { printf 'appdev: %s\n' "$*" >&2; exit 1; }
-usage() { printf 'Usage: appdev check | start [1-6] | status [--github] | logs [--follow] [--raw] | stop\nStop requests a graceful drain; it does not kill processes.\n'; }
+usage() { printf 'Usage: appdev check | start [1-6] [--publish] [--recover] | status [--github] | logs [--follow] [--raw] | stop | recover | test -- COMMAND [ARG...]\nStop requests a graceful drain; it does not kill processes.\n'; }
 mode=${1:-help}
 case "$mode" in
   help|-h|--help) usage; exit 0 ;;
-  start) [[ $# -le 2 && ${2:-3} =~ ^[1-6]$ ]] || die 'start accepts 1-6 development slots' ;;
+  start)
+    slots=3; publication=local; recovery=0; count_seen=0
+    for flag in "${@:2}"; do
+      case "$flag" in
+        [1-6]) (( count_seen == 0 )) || die 'duplicate developer count'; slots=$flag; count_seen=1 ;;
+        --publish) publication=publish ;;
+        --recover) recovery=1 ;;
+        *) die 'start accepts 1-6 development slots, --publish and --recover' ;;
+      esac
+    done
+    ;;
+  test) [[ $# -ge 3 && $2 == -- ]] || die 'test requires -- COMMAND [ARG...]' ;;
+  ack|recover) [[ $# -eq 1 ]] || die 'unexpected arguments' ;;
+  checkpoint) [[ $# -eq 3 ]] || die 'checkpoint requires REASON NOTE' ;;
   check|stop|drain) [[ $# -eq 1 ]] || die 'unexpected arguments' ;;
   status) [[ $# -eq 1 || ( $# -eq 2 && $2 == --github ) ]] || die 'status accepts only --github' ;;
   logs)
@@ -77,8 +90,18 @@ if [[ $mode == check || $mode == start ]]; then
 fi
 script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 monitor="$script_dir/appdev_monitor.py"
+guard="$script_dir/appdev_guard.py"
 state="$common/appdev"
+if [[ $mode == recover ]]; then
+  exec python3 "$guard" inventory "$root"
+fi
 mkdir -p -- "$state"
+# Test lock is independent of the controller lock. All admitted local tests
+# share it across linked worktrees. No shell eval and no silent timeout.
+if [[ $mode == test ]]; then
+  shift 2
+  exec flock -w 120 -E 75 "$state/test.lock" "$@"
+fi
 # Serialize start/stop transitions; the run lock remains held during Claude.
 exec 8>"$state/control.lock"
 flock -x 8
@@ -111,13 +134,17 @@ case "$mode" in
       if [[ -f "$run/monitor-exit-code" ]]; then
         printf 'Monitor exit code: '; cat "$run/monitor-exit-code"
       fi
+      if command -v python3 >/dev/null && [[ -f "$guard" ]]; then
+        python3 "$guard" status "$run" || printf 'Guard status unavailable.\n'
+      fi
       if command -v python3 >/dev/null && [[ -f "$monitor" ]]; then
         python3 "$monitor" summary "$run" || printf 'Telemetry summary unavailable.\n'
       else
         printf 'Telemetry summary unavailable.\n'
       fi
     fi
-    printf '\nLocal worktrees (not a worker count; first 12):\n'
+    if flock -n "$state/test.lock" true; then printf 'Local test admission lock: available\n'; else printf 'Local test admission lock: held or unavailable\n'; fi
+    printf '\nLocal worktrees (not a worker count; first 12):\n' 
     git -C "$root" worktree list | sed -n '1,12p'
     if [[ ${2:-} == --github ]]; then
       if command -v gh >/dev/null && command -v timeout >/dev/null && remote=$(git -C "$root" remote get-url --all origin 2>/dev/null) && repo=$(repo_from_remote "$remote"); then
@@ -153,27 +180,49 @@ case "$mode" in
       exit 0
     fi
     run=$(current_run) || die 'active launcher has no valid run record; inspect it manually'
-    : > "$run/drain.request"
+    [[ -e "$run/drain.request" ]] || : > "$run/drain.request"
     printf 'Drain requested. No process was killed.\nMarker: %s\n' "$run/drain.request"
+    ;;
+  ack|checkpoint)
+    run=$(current_run) || die 'no recorded run'
+    [[ ${APPDEV_DRAIN_FILE:-} == "$run/drain.request" ]] || die 'command requires the active Brain session'
+    if flock -n 9; then die 'no active launcher'; fi
+    # Keep start/stop serialization during acknowledgement/checkpoint creation.
+    python3 "$guard" "$mode" "$run" "${@:2}"
     ;;
   start)
     flock -n 9 || die 'another appdev launcher is active for this local repository'
-    slots=${2:-3}
     prompt="$script_dir/../AUTONOMOUS_DEVELOPMENT_MASTER_PROMPT.md"
     [[ -s "$prompt" ]] || die "master prompt missing: $prompt"
     [[ -s "$monitor" ]] || die "monitor missing: $monitor"
+    [[ -s "$guard" ]] || die "guard missing: $guard"
+    previous=$(current_run) || previous=''
+    if [[ -n "$previous" ]] && ! python3 -c 'import json,sys; from pathlib import Path; p=Path(sys.argv[1])/"outcome.json"; sys.exit(0 if p.is_file() and json.loads(p.read_text()).get("outcome")=="CHECKPOINT_RECORDED" else 1)' "$previous" 2>/dev/null; then
+      (( recovery )) || die 'prior run was not verified; inspect appdev recover, confirm old writers are gone, then use start --recover'
+    fi
+    if ! flock -n "$state/test.lock" true; then die 'a local admitted test is still running; reconcile before starting'; fi
     run=$(mktemp -d "$state/run.XXXXXXXX")
+    python3 "$guard" configure "$run" "$script_dir/appdev" "$root" "$publication" || die 'could not prepare guard and worktree inventory'
+    if [[ -n "$previous" ]]; then printf '%s\n' "$previous" > "$run/previous-run"; fi
     printf '%s\n' "$slots" > "$run/slots"
     printf '%s\n' "${run##*/}" > "$state/current.tmp.$$"
     mv -f -- "$state/current.tmp.$$" "$state/current"
     export APPDEV_DRAIN_FILE="$run/drain.request"
     export APPDEV_MAX_DEVELOPERS="$slots"
+    export APPDEV_LAUNCHER="$script_dir/appdev"
+    export APPDEV_PUBLICATION_MODE="$publication"
+    export CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1
+    export CLAUDE_CODE_DISABLE_AGENT_VIEW=1
     # Release the transition lock before starting Claude so stop/status can run.
     flock -u 8
     exec 8>&-
     cd -- "$root"
     goal="/goal Execute the existing eligible application backlog under the appended master prompt, using up to $slots isolated development slots. Continue until all eligible work is verified or blocked with evidence, or an operator drain is completed. Before every new claim or dispatch, at worker/CI completion, and during bounded waits, check whether APPDEV_DRAIN_FILE exists at $APPDEV_DRAIN_FILE. If it exists, claim no new issues; finish or safely checkpoint every previously assigned task, collect all worker results, verify eligible merges and main, and report any blocked work. Do not exit merely because one PR is opened or one worker finishes. The terminal report must identify the completion reason, exact PR and commit evidence, pending checks, blocked work, and whether active workers remain. Do not claim completion without evidence. Respect existing permissions and subscription limits."
-    printf 'Starting Sonnet Brain with up to %s development slots.\nRun: %s\n' "$slots" "$run" >&2
+    goal+=" Guard enabled: use foreground subagents and shell calls only. All local tests use the exact launcher path $APPDEV_LAUNCHER test -- COMMAND in the correct worktree (one test process admitted at a time). Before any new claims inspect $run/before.json and reconcile existing dirty, locked or detached worktrees and previous runs; do not overwrite or duplicate work. Publication mode is $publication: local means no pushes, PR creation or GitHub mutations; publish still requires every target-specific approval, including pre-PR human review. On drain, use $APPDEV_LAUNCHER ack, finish or checkpoint already admitted work, record pending remote CI instead of waiting indefinitely, and do not spawn new workers. Before terminal response call $APPDEV_LAUNCHER checkpoint drained|finished|blocked NOTE with a concise note covering all worktrees, PRs/checks and recovery actions; then return the report without additional tools. Do not equate checkpoint with verified merges."
+    if [[ $publication == local ]]; then
+      goal+=" In local mode the terminal criterion is prepared or blocked local changes with a recovery checkpoint; do not wait for remote CI or publication you cannot authorize. Do not mark GitHub items Done."
+    fi
+    printf 'Starting Sonnet Brain with up to %s development slots (%s publication).\nRun: %s\n' "$slots" "$publication" "$run" >&2
     export CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=0
     export CLAUDE_CODE_DISABLE_ADVISOR_TOOL=1
     export CLAUDE_CODE_FORK_SUBAGENT=0
@@ -183,9 +232,9 @@ case "$mode" in
     export CLAUDE_CODE_SUBAGENT_MODEL_FORCE=0
     printf 'Private logs: %s/activity.log and events.jsonl\n' "$run" >&2
     set +e
-    claude -p --model sonnet --permission-mode dontAsk \
+    claude -p --model sonnet --permission-mode dontAsk --settings "$run/settings.json" \
       --append-system-prompt-file "$prompt" \
-      --append-subagent-system-prompt "Work only on the Brain's assigned task in its verified worktree. Do not claim issues, change project status, merge PRs, deploy, alter policy or spend resources. Report exact scope, SHA, checks, failures and limitations; do not spawn nested agents." \
+      --append-subagent-system-prompt "Work only on the Brain's assigned task in its verified worktree. Do not claim issues, change project status, publish PRs, merge, deploy, alter policy or spend resources. Use foreground commands only and use $APPDEV_LAUNCHER test -- COMMAND for every local test. Do not start a full suite unless target policy requires it and Brain assigned it. Report exact scope, SHA, checks, failures, uncommitted changes and limitations; do not spawn nested agents." \
       --output-format stream-json --verbose "$goal" | python3 "$monitor" stream "$run"
     codes=("${PIPESTATUS[@]}")
     set -e
@@ -194,7 +243,10 @@ case "$mode" in
     printf '%s\n' "$rc" > "$run/exit-code"
     printf '%s\n' "$monitor_rc" > "$run/monitor-exit-code"
     printf 'Claude exited (%s); monitor exited (%s). Reconcile final transcript and GitHub before declaring completion.\n' "$rc" "$monitor_rc" >&2
+    final_rc=0
+    python3 "$guard" finalize "$run" "$root" "$rc" "$monitor_rc" || final_rc=$?
     if (( rc != 0 )); then exit "$rc"; fi
-    exit "$monitor_rc"
+    if (( monitor_rc != 0 )); then exit "$monitor_rc"; fi
+    exit "$final_rc"
     ;;
 esac
