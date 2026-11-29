@@ -16,6 +16,9 @@ Notable changes to AppDev. The project is an experimental alpha; versions follow
 - The Brain's final report is saved in full to `final-report.md` (0600) in the run directory, and `appdev status` prints its path. The activity log no longer repeats a second, truncated copy of the report; a long report that differs from the Brain's last message is marked as truncated.
 - The repository is renamed from `MSKazemi/aws-dev-pipeline` to `MSKazemi/appdev`. GitHub redirects the old URLs; update existing clones with `git remote set-url origin git@github.com:MSKazemi/appdev.git`. The self-target preflight refuses both names.
 
+### Testing
+- First live run of the real Claude Code CLI (2.1.332) against a disposable local repository with a read-only fake `gh`, in local mode with 2 slots and three issues (one dependent). A drain requested after the first dispatch was acknowledged, the admitted issue was finished in its own worktree, nothing new was claimed, and the run recorded `CHECKPOINT_RECORDED`. A restart reused that branch and finished the other two issues in order. Haiku routing matched on all three worker calls; a direct test command was denied by the session hook; the Git attribution hook was respected. Not covered: real GitHub, CI, publish mode and Sonnet review routing.
+
 ### Removed
 - Internal review documents `docs/FINAL_READINESS_REVIEW.md`, `docs/PUBLIC_RELEASE_READINESS.md` and `docs/CLAUDE_CODE_CAPABILITY_AND_EFFICIENCY_AUDIT.md`. The operator-facing live acceptance procedure moved into the README as the "First live pilot checklist", and the README now describes the release check directly.
 
