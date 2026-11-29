@@ -38,6 +38,38 @@ jobs:
       - name: Release checker regression tests
         run: bash tests/test_release_check.sh
 
+  lint:
+    name: Static analysis (ShellCheck and Ruff)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
+        with:
+          persist-credentials: false
+
+      - name: Install pinned ShellCheck and Ruff
+        shell: bash
+        run: |
+          set -euo pipefail
+          dir=$(mktemp -d "$RUNNER_TEMP/appdev-lint.XXXXXX")
+          # ShellCheck publishes no checksum file; this hash was recorded from
+          # the v0.11.0 GitHub release asset and fails closed if it changes.
+          curl --proto '=https' --tlsv1.2 --fail --location --silent --show-error --retry 2 \
+            'https://github.com/koalaman/shellcheck/releases/download/v0.11.0/shellcheck-v0.11.0.linux.x86_64.tar.xz' \
+            --output "$dir/shellcheck.tar.xz"
+          printf '%s  %s\n' '8c3be12b05d5c177a04c29e3c78ce89ac86f1595681cab149b65b97c4e227198' "$dir/shellcheck.tar.xz" | sha256sum --check
+          tar -xJf "$dir/shellcheck.tar.xz" -C "$dir" --strip-components=1 shellcheck-v0.11.0/shellcheck
+          printf 'ruff==0.17.6 --hash=sha256:aa3b08254a732acba246891089a152c47c5733dc36b8ecb76ce8602f8326e5e4\n' > "$dir/requirements.txt"
+          python3 -m pip install --disable-pip-version-check --no-deps --only-binary=:all: --require-hashes --target "$dir/py" -r "$dir/requirements.txt"
+          printf '%s\n' "$dir" "$dir/py/bin" >> "$GITHUB_PATH"
+
+      - name: ShellCheck (warnings and errors)
+        run: shellcheck --severity=warning bin/appdev tests/*.sh scripts/*.sh
+
+      - name: Ruff (correctness rules in ruff.toml)
+        run: ruff check --no-cache bin tests
+
   release-scan:
     name: Full-history and release-tree scan
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'

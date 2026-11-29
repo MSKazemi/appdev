@@ -105,8 +105,8 @@ expect_fail() { if "$@" >/dev/null 2>&1; then printf 'expected failure: %s\n' "$
 FAKE_CLAUDE_AUTH_FAIL=1 expect_fail bash "$appdev" start
 FAKE_AUTH_METHOD=api_key expect_fail bash "$appdev" check
 FAKE_PROVIDER=bedrock expect_fail bash "$appdev" check
-FAKE_SUBSCRIPTION= expect_fail bash "$appdev" check
-FAKE_AUTH_METHOD=oauth_token FAKE_SUBSCRIPTION= CLAUDE_CODE_OAUTH_TOKEN=fake bash "$appdev" check >/dev/null
+FAKE_SUBSCRIPTION='' expect_fail bash "$appdev" check
+FAKE_AUTH_METHOD=oauth_token FAKE_SUBSCRIPTION='' CLAUDE_CODE_OAUTH_TOKEN=fake bash "$appdev" check >/dev/null
 FAKE_GH_AUTH_FAIL=1 expect_fail bash "$appdev" check
 FAKE_REPO_FAIL=1 expect_fail bash "$appdev" check
 FAKE_REPO=other/repo expect_fail bash "$appdev" check

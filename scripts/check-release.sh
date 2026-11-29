@@ -45,8 +45,8 @@ if [[ $mode == release ]]; then
 fi
 printf 'Running offline regression checks (fake Claude/GitHub CLIs).\n'
 bash -n bin/appdev
-bash -n tests/test_appdev.sh
-PYTHONPYCACHEPREFIX="$tmp/pycache" python3 -m py_compile bin/appdev_guard.py bin/appdev_monitor.py tests/test_appdev_guard.py
+for script in tests/*.sh scripts/*.sh; do bash -n "$script"; done
+PYTHONPYCACHEPREFIX="$tmp/pycache" python3 -m py_compile bin/*.py tests/*.py
 PYTHONDONTWRITEBYTECODE=1 bash tests/test_appdev.sh
 PYTHONDONTWRITEBYTECODE=1 python3 tests/test_appdev_guard.py
 [[ $(git rev-parse HEAD) == "$head" ]] || fail 'HEAD changed during verification'

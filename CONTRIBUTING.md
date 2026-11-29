@@ -9,7 +9,12 @@ Use Linux with Bash, modern Git, Python 3 and util-linux flock. Offline tests su
 ```bash
 bash scripts/check-release.sh --offline
 bash tests/test_release_check.sh
+# Static analysis, using the versions CI pins:
+shellcheck --severity=warning bin/appdev tests/*.sh scripts/*.sh
+uvx --from ruff==0.17.6 ruff check bin tests
 ```
+
+The tests isolate fixture repositories from your global and system Git configuration (`GIT_CONFIG_GLOBAL=/dev/null`, `GIT_CONFIG_NOSYSTEM=1`), so personal commit hooks or templates do not affect them. Ruff runs the correctness-focused rule set in `ruff.toml`.
 
 Keep dependencies minimal, preserve target approval rules and private runtime data, and avoid broad rewrites without evidence. Add regression tests for changes to admission, locking, publication, monitor, recovery and exit semantics. Separate simulated tests from real provider/CI observations. For a live test, use a disposable authorized target and do not publish or spend money without the applicable approval.
 

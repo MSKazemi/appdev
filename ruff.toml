@@ -1,0 +1,10 @@
+# Correctness-focused lint gate (syntax, pyflakes, bugbear, pylint errors).
+# Style is deliberately not enforced here.
+target-version = "py310"
+
+[lint]
+select = ["E9", "F", "B", "PLE"]
+
+[lint.per-file-ignores]
+# Threaded fixtures define and join their closures within one loop iteration.
+"tests/test_appdev_guard.py" = ["B023"]
