@@ -229,6 +229,7 @@ class MonitorSnapshotTests(unittest.TestCase):
         cases = [
             (report, "Final report is the Brain message above; full text: final-report.md"),
             ("Different summary\n" + "x" * 2000, "(truncated; full text: final-report.md)"),
+            ("", "No report text in the result event; saved the Brain's last message to final-report.md"),
         ]
         for result, expected in cases:
             with self.subTest(expected=expected), tempfile.TemporaryDirectory() as temp:
@@ -244,7 +245,8 @@ class MonitorSnapshotTests(unittest.TestCase):
                 self.assertIn(expected, log)
                 self.assertEqual(log.count("issue #1: done"), 1)  # shown once, by the Brain line
                 saved = run / "final-report.md"
-                self.assertEqual(saved.read_text(), result if result.endswith("\n") else result + "\n")
+                kept = result or report
+                self.assertEqual(saved.read_text(), kept if kept.endswith("\n") else kept + "\n")
                 self.assertEqual(saved.stat().st_mode & 0o777, 0o600)
                 summary = subprocess.run([sys.executable, "-B", str(script), "summary", str(run)],
                                          capture_output=True, text=True, timeout=20)

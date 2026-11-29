@@ -155,7 +155,9 @@ grep -Fxq -- 'project,local' "$run1/drain.request.args"
 grep -Fxq -- '--strict-mcp-config' "$run1/drain.request.args"
 grep -Fxq -- '--effort' "$run1/drain.request.args"
 grep -Fxq -- 'high' "$run1/drain.request.args"
-grep -Fq -- '/goal Execute the existing eligible' "$run1/drain.request.args"
+grep -Fq -- '/goal Completion condition (local publication mode): every eligible backlog issue is either prepared locally' "$run1/drain.request.args"
+grep -Fq -- 'verifying main are outside local mode and are not required for completion' "$run1/drain.request.args"
+if grep -Fq -- 'is merged with main verified' "$run1/drain.request.args"; then printf 'wrong completion condition for run1\n' >&2; exit 1; fi
 [[ $(bash "$appdev" status) == RUNNING* ]]
 for ((i=0;i<200;i++)); do
   if [[ -f "$run1/progress.json" ]] && grep -q 'claude-haiku-test' "$run1/progress.json"; then break; fi
@@ -242,13 +244,16 @@ expect_fail bash "$appdev" --repo "$work/target" stop
 expect_fail bash "$appdev" --repo "$work/target" test -- true
 GIT_DIR="$work/no history/.git" expect_fail bash "$appdev" --repo "$work/target" agents
 printf 'PASS explicit monitoring checkout, linked worktree, raw output, missing/invalid history and read-only scope\n'
-FAKE_EXIT=17 bash "$install/bin/appdev" start 1 > "$work/second.log" 2>&1 & pid=$!
+FAKE_EXIT=17 bash "$install/bin/appdev" start 1 --publish > "$work/second.log" 2>&1 & pid=$!
 for ((i=0;i<200;i++)); do
   if [[ $(cat "$state/current") != "${run1##*/}" ]]; then break; fi
   sleep 0.05
 done
 run2=$(wait_ready)
 [[ $run1 != "$run2" && ! -f "$run2/drain.request" ]]
+# Publish mode states its own completion condition (merged and main verified).
+grep -Fq -- '/goal Completion condition (publish publication mode): every eligible backlog issue is merged with main verified' "$run2/drain.request.args"
+if grep -Fq -- 'outside local mode' "$run2/drain.request.args"; then printf 'wrong completion condition for run2\n' >&2; exit 1; fi
 cmp "$install/AUTONOMOUS_DEVELOPMENT_MASTER_PROMPT.md" "$run2/runtime/AUTONOMOUS_DEVELOPMENT_MASTER_PROMPT.md"
 if cmp -s "$run1/runtime/AUTONOMOUS_DEVELOPMENT_MASTER_PROMPT.md" "$run2/runtime/AUTONOMOUS_DEVELOPMENT_MASTER_PROMPT.md"; then
   echo 'new run did not capture updated prompt' >&2; exit 1

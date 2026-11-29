@@ -186,6 +186,7 @@ class Observer:
         self.data["agent_registry"] = self.registry.data
         # The full final report goes to a private file; the log keeps one short line.
         self.last_brain_text = ""
+        self.last_brain_raw = ""
         self.final_report = None
         # Keep terminal evidence separate from the best-effort display registry.
         # Tool results can arrive before their request in replayed streams.
@@ -277,6 +278,7 @@ class Observer:
                         lines.append((role, context + message))
                         if not child:
                             self.last_brain_text = message
+                            self.last_brain_raw = block.get("text")
                 elif block.get("type") == "tool_use":
                     d["tool_calls"] += 1
                     name = clean(block.get("name"), 80) or "unknown tool"
@@ -346,6 +348,10 @@ class Observer:
             lines.append(("RESULT", d["result"] + "; not merge verification"))
             report = event.get("result")
             message = clean(report, 1200)
+            if not message and self.last_brain_raw:
+                # Some sessions end with an empty result; keep the Brain's last message.
+                self.final_report = self.last_brain_raw
+                lines.append(("RESULT", f"No report text in the result event; saved the Brain's last message to {REPORT_FILE}"))
             if message:
                 self.final_report = report
                 shown = self.last_brain_text

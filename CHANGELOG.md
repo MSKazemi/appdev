@@ -4,6 +4,10 @@ Notable changes to AppDev. The project is an experimental alpha; versions follow
 
 ## [Unreleased]
 
+### Fixed
+- In local mode a finished run could keep going for many extra turns. The native `/goal` judge read the goal's merge and main-verification wording as required, rejected the local "prepared or blocked" result and resumed the session ten times in a live pilot. The goal now opens with a completion condition stated per publication mode; local mode says merging, pushing, PRs, remote CI and main verification are not required.
+- When the CLI's final result event carries no text, the monitor saves the Brain's last message as `final-report.md` and says so in the log.
+
 ### Changed
 - The Brain session no longer inherits the operator's user-level Claude Code setup. It runs with `--setting-sources project,local --strict-mcp-config`, so user settings, `~/.claude/CLAUDE.md`, user plugins, user hooks and MCP servers are not loaded; the target's project/local settings and the run's session hooks still apply. On one measured workstation this cut the session from 153 tools, 16 MCP servers and 20 plugins to 25 tools, no MCP servers and managed plugins only. **Migration:** move Claude permission rules for a target from user scope into its `.claude/settings.json` or `.claude/settings.local.json`.
 - Reasoning effort is now explicit: `APPDEV_EFFORT` (default `high`), validated before launch, instead of whatever the operator's user settings selected.
