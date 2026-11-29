@@ -12,6 +12,7 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "bin"))
 from appdev_agents import AgentRegistry, display, lifecycle, view_state
+from appdev_routing import admission_error, comparison, distribution, model_family
 
 
 def assistant(parent=None, model="sonnet", *content):
@@ -43,6 +44,60 @@ class RegistryTests(unittest.TestCase):
 
     def calls(self):
         return self.r.data["calls"]
+
+    def test_explicit_routing_policy(self):
+        for category, expected in (("routine", "haiku"), ("review", "sonnet"),
+                                   ("complex", "sonnet"), ("escalation", "sonnet")):
+            args = {"description": category + ": specific reason", "model": expected}
+            self.assertEqual(admission_error(args), "")
+            for invalid in (None, "inherit", "opus", "fable", "claude-haiku-5-5",
+                            "sonnet" if expected == "haiku" else "haiku", {}):
+                self.assertTrue(admission_error(dict(args, model=invalid)))
+        for description in (None, "", "routine:", "misc: task", "Review: reason"):
+            self.assertTrue(admission_error({"description": description, "model": "haiku"}))
+
+    def test_model_family_and_invocation_routing(self):
+        for value, expected in (("haiku", "haiku"), ("claude-haiku-5-5", "haiku"),
+                                ("claude-3-5-haiku-20241022", "haiku"),
+                                ("claude-sonnet-4-5-20250929", "sonnet"),
+                                ("claude-opus-5-5", "opus"), ("claude-fable-5-1", "fable"),
+                                ("not-haiku", "unknown"), ("claude-haiku-test", "unknown"),
+                                ("haiku-sonnet", "unknown"), (None, "unknown")):
+            self.assertEqual(model_family(value), expected)
+        self.emit(assistant(None, "sonnet", tool("a", "Agent", model="haiku"),
+                            tool("b", "Agent", model="sonnet"), tool("c", "Agent", model="haiku"),
+                            tool("d", "Agent")))
+        self.emit(assistant("a", "claude-haiku-5-5"))
+        self.emit(assistant("b", "claude-sonnet-5-5"))
+        self.assertEqual(comparison(self.calls()["a"]), "MATCH")
+        self.assertEqual(comparison(self.calls()["b"]), "MATCH")
+        self.assertEqual(comparison(self.calls()["c"]), "UNKNOWN")
+        self.emit(assistant("d", "claude-haiku-5-5"))
+        self.assertEqual(comparison(self.calls()["d"]), "UNKNOWN")
+        warnings = self.r.consume(assistant("a", "claude-sonnet-5-5"), self.now + 1)
+        self.assertEqual(len(warnings), 1)
+        self.assertEqual(warnings[0][0], "ROUTING WARN")
+        self.assertEqual(self.r.consume(assistant("a", "claude-sonnet-5-5"), self.now + 2), [])
+        self.emit(assistant("a", "claude-haiku-5-5"))  # mismatch remains visible
+        self.assertEqual(comparison(self.calls()["a"]), "MISMATCH")
+        self.emit(assistant("e", "claude-sonnet-5-5"))  # observation before request
+        warnings = self.r.consume(assistant(None, "sonnet", tool("e", "Agent", model="haiku")), self.now + 1)
+        self.assertEqual(len(warnings), 1)
+        self.emit(assistant(None, "sonnet", tool("e", "Agent", model="sonnet")))  # conflicting duplicate
+        self.assertEqual(comparison(self.calls()["e"]), "UNKNOWN")
+        self.emit(assistant("c", "unrecognized-model"))
+        requested, observed, comparisons = distribution(self.calls().values())
+        self.assertEqual(requested, {"haiku": 2, "sonnet": 1, "opus": 0, "fable": 0, "unknown": 2})
+        self.assertEqual(observed, {"haiku": 2, "sonnet": 3, "opus": 0, "fable": 0, "unknown": 1})
+        self.assertEqual(comparisons, {"MATCH": 1, "MISMATCH": 1, "UNKNOWN": 3})
+        with tempfile.TemporaryDirectory() as tmp:
+            run = Path(tmp)
+            (run / "progress.json").write_text(json.dumps({"agent_registry": self.r.data}))
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                display(run, "NOT_RUNNING")
+            self.assertIn("Model routing (family only): match=1 | mismatch=1 | unknown=3", out.getvalue())
+            self.assertIn("routing=MISMATCH", out.getvalue())
 
     def test_interleaved_workers_and_exact_tool_results(self):
         self.emit(assistant(None, "sonnet", tool("a", "Agent", description="Implement issue 1", model="haiku"),

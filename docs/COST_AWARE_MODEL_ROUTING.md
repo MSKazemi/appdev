@@ -38,7 +38,18 @@ export CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1
 claude --model sonnet "$(cat "$HOME/projects/aws-dev-pipeline/AUTONOMOUS_DEVELOPMENT_MASTER_PROMPT.md")"
 ```
 
-Name each model in the spawn instruction. For example: "Spawn DEV-01 on Haiku for the low-risk issue, QA on Haiku, and REVIEW on Sonnet. Use Sonnet for high-risk implementation. Execute tests with the shell; do not use agents to poll CI."
+Name each model explicitly in the actual native Agent/Task tool call, not only in natural-language instructions. For new AppDev runs the admission guard requires `routine: <specific task>` with `model: haiku`, or `review:`, `complex:` or `escalation: <specific reason>` with `model: sonnet`. Independent semantic review must use Sonnet; routine QA preparation can use Haiku. Do not label routine work as complex to obtain Sonnet. Tests run deterministically in the shell; do not use agents to poll CI.
+
+#### Why the environment default is not enough
+
+In Claude Code v2.1.251 and later, a per-invocation model alias takes precedence over the definition's model (including inherit), then the non-forced environment default, then the parent model. The force flag (v2.1.257+) removes per-invocation selection; AppDev deliberately leaves it disabled. See the official [subagent model order](https://code.claude.com/docs/en/sub-agents#choose-a-model), [environment variables](https://code.claude.com/docs/en/env-vars) and [settings precedence](https://code.claude.com/docs/en/settings). AppDev sets the Haiku default and disabled force flag in the private session settings as well as the launcher environment. It never edits user/project/managed settings. A managed model allowlist or other effective override may still select another model or prevent dispatch. The guard rejects incompatible declared requests; it cannot prove the Brain's semantic risk classification or control provider resolution.
+
+#### Live routing acceptance (issue #4)
+
+1. Use an authorized disposable target with a small routine task and a separate review or complex task. Confirm the installed CLI version and subscription path with `appdev check`; inspect effective configuration with Claude's `/status` and `/doctor` in the intended environment if necessary. Do not export private settings or raw logs.
+2. Start a new local-only run, with no paid-provider fallback. In a separate terminal run `appdev agents --watch`. Confirm a Haiku request and an observed Haiku model on the same invocation, then a Sonnet request and an observed Sonnet model on a justified review/complex invocation. If available, use `/tasks` to cross-check actual model selection in a supported interactive session.
+3. Inspect the requested/observed family counts, mismatch and unknown rows. A family match compares observed evidence, not all inference or billing. A mismatch persists if several families were observed. If a requested model is not permitted, record the mismatch/blocker rather than forcing models or weakening review.
+4. Verify the normal tests, drain and checkpoint contract and record only the model-selection evidence and limitations in the issue. Simulated tests establish policy and display behavior, not real provider selection or subscription savings.
 
 Claude Code supports model selection for teammates and custom subagents. A reusable focused subagent definition can contain the following frontmatter (illustrative, not installed by this repository):
 

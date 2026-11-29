@@ -8,6 +8,8 @@ from pathlib import Path
 import sys
 import time
 
+from appdev_routing import comparison, distribution, observed_families, remember_observation, remember_request
+
 SPAWN = {"Agent", "Task"}
 AGENT_KINDS = {"local_agent", "remote_agent"}
 TERMINAL = {"COMPLETED", "FAILED", "INTERRUPTED", "RETURNED", "RETURN_ERROR"}
@@ -61,6 +63,13 @@ class AgentRegistry:
         self.pending = {}  # invocation -> outstanding tool-use IDs
         self.returned = {}
         self.latest_runs = {}
+        self.routing_alerted = set()
+
+    def routing_alert(self, key, row, alerts):
+        if comparison(row) == "MISMATCH" and key not in self.routing_alerted:
+            self.routing_alerted.add(key)
+            alerts.append(("ROUTING WARN", f"call={short(key)} requested={row['requested_model']}; "
+                           "observed families=" + ", ".join(sorted(observed_families(row)))))
 
     def call(self, key, now):
         return self.data["calls"].setdefault(key, new_row(now))
@@ -134,6 +143,7 @@ class AgentRegistry:
 
     def consume(self, event, now=None):
         now = time.time() if now is None else now
+        alerts = []
         kind, subtype = ident(event.get("type")), ident(event.get("subtype"))
         parent = ident(event.get("parent_tool_use_id"))
         if kind == "system" and subtype in {"task_started", "task_progress", "task_updated", "task_notification"}:
@@ -159,7 +169,11 @@ class AgentRegistry:
                 row["state"] = "UNKNOWN"
             model = clean(message.get("model"), 80)
             if model:
-                row["model"] = model
+                if parent:
+                    remember_observation(row, model)
+                    self.routing_alert(parent, row, alerts)
+                else:
+                    row["model"] = model
             update(row, now, "ACTIVE", "Assistant response observed")
             for block in message.get("content", []) if isinstance(message.get("content"), list) else []:
                 block = obj(block)
@@ -180,10 +194,11 @@ class AgentRegistry:
                 if name in SPAWN and tool_id:
                     child = self.call(tool_id, now)
                     args = obj(block.get("input"))
-                    for field, value in (("description", args.get("description")), ("role", args.get("subagent_type")),
-                                         ("requested_model", args.get("model"))):
+                    for field, value in (("description", args.get("description")), ("role", args.get("subagent_type"))):
                         if clean(value):
                             child[field] = clean(value, 160 if field == "description" else 80)
+                    remember_request(child, clean(args.get("model"), 80))
+                    self.routing_alert(tool_id, child, alerts)
                     if child["state"] == "UNKNOWN":
                         if tool_id in self.returned:
                             ended, failed = self.returned[tool_id]
@@ -238,6 +253,7 @@ class AgentRegistry:
             else:
                 update(brain, now, "RETURN_ERROR" if event.get("is_error") is True else "RETURNED",
                        "Session result reported (not merge verification)", terminal=True)
+        return alerts
 
 
 def load(path):
@@ -320,6 +336,12 @@ def display(run, life, now=None, colored=False):
             s = view_state(row, life, now)
             counts[s if s in counts else "TERMINAL"] += 1
         print("Observed invocation states (not verified live process counts): " + " | ".join(f"{s.lower()}={n}" for s, n in counts.items()))
+        requested_counts, observed_counts, comparisons = distribution(row for _, row in calls)
+        print("Requested model families: " + " | ".join(f"{k}={v}" for k, v in requested_counts.items()))
+        print("Observed model families (one invocation may use several): " + " | ".join(f"{k}={v}" for k, v in observed_counts.items()))
+        print("Model routing (family only): " + " | ".join(f"{k.lower()}={v}" for k, v in comparisons.items()))
+        if comparisons["MISMATCH"]:
+            print("WARNING: requested and observed model families differ; inspect settings and provider availability.")
         if cap and life in {"RUNNING", "DRAIN_REQUESTED"}:
             print(f"Unobserved cap remainder: {max(0, cap - (len(calls) - counts['TERMINAL']))} (not verified idle/free slots)")
     print(f"Unlinked agent task observations: {len(unlinked)} (not additive to invocation count)")
@@ -353,6 +375,12 @@ def display(run, life, now=None, colored=False):
         if state == "UNKNOWN" and row.get("state") not in {None, "UNKNOWN"}:
             phase = "Last reported " + clean(row.get("state"), 30) + ": " + phase
         details = " | ".join(v for v in (clean(row.get("role"), 50), clean(row.get("description"), 160), phase, clean(row.get("tool"), 60)) if v)
+        if key.startswith("call-"):
+            route = comparison(row)
+            route_label = "routing=" + route
+            if colored and route == "MISMATCH":
+                route_label = "\x1b[31m" + route_label + "\x1b[0m"
+            details = route_label + (" | " + details if details else "")
         seen_text = f"{seen}s ago" if seen is not None else "unknown"
         print(f"{key:<15} {label} {seen_text:<10} {model + ' / ' + requested:<34} {details}")
     if len(ended) > 10:

@@ -358,3 +358,23 @@ printf 'PASS log line bounds, legacy logs, color policy, TTY auto and follow int
 
 # Read-only agent lifecycle, exact correlation and historical viewer regressions.
 PYTHONDONTWRITEBYTECODE=1 python3 "$base/tests/test_appdev_agents.py"
+
+# Routing mismatch warnings are emitted once, without changing raw events.
+mkdir "$work/routing"
+cat > "$work/routing-input" <<'EVENTS'
+{"type":"assistant","message":{"model":"sonnet","content":[{"type":"tool_use","id":"route-a","name":"Agent","input":{"description":"routine: documentation fix","model":"haiku"}}]}}
+{"type":"assistant","parent_tool_use_id":"route-a","message":{"model":"claude-sonnet-5-5","content":[]}}
+{"type":"assistant","parent_tool_use_id":"route-a","message":{"model":"claude-sonnet-5-5","content":[]}}
+{"type":"assistant","parent_tool_use_id":"route-a","message":{"model":"claude-haiku-5-5","content":[]}}
+EVENTS
+APPDEV_COLOR=never python3 "$monitor" stream "$work/routing" < "$work/routing-input" > "$work/routing-view"
+cmp "$work/routing-input" "$work/routing/events.jsonl"
+[[ $(grep -c '\[ROUTING WARN\]' "$work/routing-view") == 1 ]]
+PYTHONPATH="$base/bin" python3 - "$work/routing" <<'PYTEST'
+import json, pathlib, sys
+from appdev_routing import comparison
+p = pathlib.Path(sys.argv[1])
+r = json.loads((p / "progress.json").read_text())["agent_registry"]
+assert comparison(r["calls"]["route-a"]) == "MISMATCH"
+PYTEST
+printf 'PASS requested/observed mismatch warning and sticky model-family evidence\n'

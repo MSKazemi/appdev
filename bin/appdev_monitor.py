@@ -64,7 +64,7 @@ def present(line, colored):
         hue = "34"
     elif role == "TOOL ERROR" or (role == "TASK" and message.startswith("failed:")) or (role == "RESULT" and "error reported" in message):
         level, hue = "ERROR", "31"
-    elif role == "STREAM" or (role == "TASK" and message.split(":", 1)[0] in INTERRUPTED):
+    elif role in {"STREAM", "ROUTING WARN"} or (role == "TASK" and message.split(":", 1)[0] in INTERRUPTED):
         level, hue = "WARN", "33"
     elif role == "TASK" and message.startswith("completed:"):
         level, hue = "OK", "32"
@@ -100,7 +100,7 @@ class Observer:
         # Additional display telemetry must never abort the original monitor or
         # alter its task/termination evidence.
         try:
-            self.registry.consume(event)
+            lines.extend(self.registry.consume(event))
         except Exception:
             errors = self.registry.data.get("errors", 0) + 1
             self.registry.data["errors"] = errors

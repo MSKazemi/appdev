@@ -10,6 +10,8 @@ import subprocess
 import sys
 import time
 
+from appdev_routing import POLICY, admission_error
+
 INTERRUPTED = {"killed", "stopped", "cancelled", "canceled"}
 TERMINAL = INTERRUPTED | {"completed", "failed"}
 SPAWN = {"Agent", "Task"}
@@ -74,11 +76,16 @@ def configure(run, launcher, root, publication):
     if any("error" in row for row in before):
         raise ValueError("worktree inventory incomplete; inspect appdev recover")
     save(run / "before.json", {"worktrees": before})
-    save(run / "config.json", {"root": str(root), "publication": publication})
+    save(run / "config.json", {"root": str(root), "publication": publication, "routing_policy": POLICY})
     command = shlex.join([sys.executable, str(Path(__file__).resolve()), "hook", str(run), str(launcher)])
     hooks = {event: [{"hooks": [{"type": "command", "command": command, "timeout": 15}]}]
              for event in ("SessionStart", "PreToolUse", "Stop")}
-    save(run / "settings.json", {"hooks": hooks, "env": {"CLAUDE_CODE_DISABLE_BACKGROUND_TASKS": "1", "CLAUDE_CODE_DISABLE_AGENT_VIEW": "1"}})
+    save(run / "settings.json", {"hooks": hooks, "env": {
+        "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS": "1",
+        "CLAUDE_CODE_DISABLE_AGENT_VIEW": "1",
+        "CLAUDE_CODE_SUBAGENT_MODEL": "haiku",
+        "CLAUDE_CODE_SUBAGENT_MODEL_FORCE": "0",
+    }})
 
 
 def deny(reason):
@@ -158,6 +165,13 @@ def pretool(data, run, launcher):
         return deny("Use foreground tools only; background task paths are disabled for safe draining")
     if drain and tool in SPAWN:
         return deny("Drain requested: no new worker dispatch; checkpoint work and pending CI")
+    if tool in SPAWN and load(run / "config.json").get("routing_policy") == POLICY:
+        # Only newly configured runs opt in; updating the launcher while an
+        # older Brain is working must not change its dispatch contract.
+        reason = admission_error(args)
+        if reason:
+            return deny(reason)
+        # No allow decision or rewritten input: normal permissions still apply.
     if load(run / "config.json").get("publication") != "publish" and tool.startswith("mcp__"):
         return deny("Local-only run: use native read-only Git/GitHub CLI operations, not MCP tools")
     if tool != "Bash":
@@ -320,6 +334,8 @@ def main():
         if config:
             print("Publication: " + config["publication"])
             print("Guard: " + ("startup observed" if (run / "guard.ready").exists() else "not observed"))
+            print("Model routing policy: " + ("explicit-v1 (Haiku routine; Sonnet review/complex/escalation)"
+                  if config.get("routing_policy") == POLICY else "legacy or unknown"))
         if (run / "drain.request").exists():
             print("Drain: " + ("ACKNOWLEDGED" if (run / "drain.ack").exists() else "OBSERVED_BY_HOOK" if (run / "drain.observed").exists() else "REQUESTED; not acknowledged"))
         result = load(run / "outcome.json")

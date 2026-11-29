@@ -12,6 +12,7 @@ import time
 import unittest
 
 BASE = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(BASE / "bin"))
 LAUNCHER = BASE / "bin/appdev"
 SPEC = importlib.util.spec_from_file_location("guard", BASE / "bin/appdev_guard.py")
 G = importlib.util.module_from_spec(SPEC)
@@ -63,13 +64,34 @@ class GuardTests(unittest.TestCase):
         G.configure(self.run, LAUNCHER, self.root, "publish")
         self.assertFalse(self.denied("Bash", command="gh pr create"))
 
+    def test_explicit_model_admission(self):
+        self.assertEqual(self.settings["env"]["CLAUDE_CODE_SUBAGENT_MODEL"], "haiku")
+        self.assertEqual(self.settings["env"]["CLAUDE_CODE_SUBAGENT_MODEL_FORCE"], "0")
+        for name in ("Agent", "Task"):
+            for category, model in (("routine", "haiku"), ("review", "sonnet"),
+                                    ("complex", "sonnet"), ("escalation", "sonnet")):
+                args = {"description": category + ": scoped fixture", "model": model, "prompt": "test"}
+                self.assertEqual(self.tool(name, **args), {})  # never auto-approve
+                self.assertTrue(self.denied(name, **dict(args, model="sonnet" if model == "haiku" else "haiku")))
+                self.assertTrue(self.denied(name, **dict(args, model="opus")))
+                self.assertTrue(self.denied(name, **dict(args, model=None)))
+            self.assertTrue(self.denied(name, description="missing class", model="haiku"))
+            self.assertTrue(self.denied(name, description="routine:"))
+        # Preserve the dispatch contract of sessions configured before this upgrade.
+        config = G.load(self.run / "config.json")
+        config.pop("routing_policy")
+        G.save(self.run / "config.json", config)
+        self.assertEqual(self.tool("Agent", prompt="legacy fixture"), {})
+        (self.run / "drain.request").touch()
+        self.assertTrue(self.denied("Agent", description="routine: small fix", model="haiku"))
+
     def test_drain_gate(self):
         self.hook("SessionStart")
-        self.assertFalse(self.denied("Agent", prompt="Implement"))
+        self.assertFalse(self.denied("Agent", prompt="Implement", description="routine: small fix", model="haiku"))
         self.assertTrue(self.denied("Agent", run_in_background=True))
         self.assertTrue(self.denied("Bash", command="sleep 2 &"))
         (self.run / "drain.request").touch()
-        self.assertTrue(self.denied("Agent", prompt="new task"))
+        self.assertTrue(self.denied("Agent", prompt="new task", description="routine: small fix", model="haiku"))
         self.assertTrue((self.run / "drain.observed").exists())
         self.assertFalse((self.run / "drain.ack").exists())
         self.assertFalse(self.denied("Bash", command="git status --short"))

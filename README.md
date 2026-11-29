@@ -124,6 +124,21 @@ The viewer separates the Brain, observed Agent/Task invocations, and unlinked na
 
 New runs request optional Claude session-state events and maintain a separate observation registry in the existing private progress snapshot. No new hooks, permissions, processes, model calls or scheduling decisions are introduced. A task is joined to a call only by explicit identifiers; unavailable events on older CLI versions/older runs produce partial observations. Legacy progress snapshots expose reported agent tasks without inventing model or call identities. Waiting for the test lock or remote CI cannot yet be reliably attributed to a particular worker unless the relevant event explicitly reports it. The watcher follows one selected run, samples locks briefly, and exits when the run finishes or is superseded; Ctrl+C only stops the viewer. Run `appdev status` for the controller outcome. See the [Claude Code stream event reference](https://code.claude.com/docs/en/agent-sdk/typescript) for version-dependent fields.
 
+### Haiku-first model routing
+
+New runs require explicit native Agent/Task model requests, not just a default. The Brain classifies work and supplies a short description such as:
+
+| Declared description | Required model |
+| --- | --- |
+| `routine: fix documentation typo` | `haiku` |
+| `review: inspect parser diff` | `sonnet` |
+| `complex: concurrency race` | `sonnet` |
+| `escalation: failed targeted fix` | `sonnet` |
+
+The session guard rejects missing or inconsistent class/alias requests without auto-approving anything. Haiku remains the non-forced default; explicit per-call selection wins over an agent definition and default in supported Claude Code versions. The guard checks the declared route, not actual task complexity or effective provider selection. Managed settings, allowed-model policy, installed extensions and alias resolution can still affect which model runs; do not change managed settings or force Haiku onto reviews.
+
+`appdev agents` reports requested and observed model-family counts and MATCH/MISMATCH/UNKNOWN for observed invocations. A single invocation may use several families; counts are not token usage or subscription savings. New monitor sessions emit one ROUTING WARN per detected mismatch and retain observed families even if the worker later uses the requested model. Unknown or legacy evidence is not verification. If a mismatch appears, stop new affected dispatches and inspect effective settings/model access rather than assuming Haiku worked. See [model routing](docs/COST_AWARE_MODEL_ROUTING.md) for a controlled acceptance procedure. Existing runs retain their original admission policy; restart only after the active run is safely finalized.
+
 ### Recover interrupted work
 
 From the target checkout:
