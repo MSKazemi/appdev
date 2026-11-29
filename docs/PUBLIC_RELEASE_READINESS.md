@@ -65,3 +65,23 @@ bash scripts/check-release.sh --release
 ```
 
 The release check rejects shallow/dirty/different-branch/diverged checkouts, uses explicit built-in Gitleaks rules without repository suppression comments or local ignores, redacts output, scans all locally available refs with merge diffs plus an exported committed tree, then executes the existing offline suites. No raw report is written. Review results privately; a scanner exit failure or any candidate blocks the check. No real Gitleaks binary or authenticated clone was available in the execution environment, so a real full-history scan remains pending. Even a clean scan cannot establish absence of confidential IP or clear commit metadata, issue discussions, attachments, remote-only refs or hidden objects. The GitHub repository UI showed one branch and zero tags. Confirm all remaining ownership and disclosure gates in issue #2. No branch protection, visibility, live target, history, billing or credentials have been changed.
+
+## Independent offline re-verification — 2026-11-29
+
+Baseline: main commit [3e0f149](https://github.com/MSKazemi/aws-dev-pipeline/commit/3e0f14949e66ad262f68cee24fa9e29d3710da36). Seven executable/source/test files were reconstructed from GitHub in an isolated Linux checkout and individually checked with git hash-object against the exact repository blobs:
+
+| File | Verified blob |
+| --- | --- |
+| bin/appdev | f5efb602055fff748ddaba99bab6b10809d2f761 |
+| bin/appdev_guard.py | 954df85705c687fa297fb9994a6e686d8385ce52 |
+| bin/appdev_monitor.py | 73142fe704d22ba7fa4296b66c8cd950b6ef7bec |
+| scripts/check-release.sh | c7b5528fc74c5070354755583cee7447ffefec33 |
+| tests/test_appdev.sh | 5070c105567a1cef9799e8e1b53881b7b0d34d4d |
+| tests/test_appdev_guard.py | 096fbe94344857ae8f09eb062db6d4f287375bc7 |
+| tests/test_release_check.sh | 441f1563b722f3fbbc9bdfc3319fe6f7ad4ea809 |
+
+Environment: Linux, Bash 5.2.37, Git 2.47.3, Python 3.13.5, util-linux flock 2.41.5. The first combined run exceeded its environment time limit after five passing launcher groups; Python startup was measured at approximately 0.64 seconds per invocation. A standard-library virtual environment (no packages installed) reduced startup to approximately 0.01 seconds. The unchanged combined suite then exited zero: **10 launcher groups, 3 guard unit tests, 3 release-checker fixture groups all passed**. Executed commands: bash scripts/check-release.sh --offline; bash tests/test_release_check.sh. Bash syntax and Python compilation also passed. All seven code/test files match GitHub exactly; the nonempty master-prompt fixture was a placeholder because the fake CLI checks invocation rather than executing the prompt. The offline output identifies a synthetic reconstruction commit, not the original remote commit. This is not a full clone, full-history Gitleaks scan, or real Claude/GitHub/CI acceptance test.
+
+Latest GitHub Actions run [46207680761](https://github.com/MSKazemi/aws-dev-pipeline/actions/runs/46207680761) independently rechecked: failure, runner ID 0, no steps. Local offline evidence does not establish a green GitHub workflow. The exact account/runner error annotation remains inaccessible through the connector. Do not retry repeatedly or modify working code to mask this.
+
+Privacy follow-up: the 27 listed main commits contain two distinct author/committer email values, one of which is not a GitHub noreply address. Review acceptability privately before visibility change; no email addresses are reproduced here. Issue comments contain historical pilot context; no GitHub user-attachment links were found in the returned issue comments. This is not comprehensive disclosure clearance. Owner must confirm licensing and disclosure rights, run the real maintained full-history scanner on a trusted authenticated clone, and complete issue #1 live acceptance. No branch protection, visibility, billing, history, target repository or runtime code changed during this verification.
