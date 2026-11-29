@@ -3,6 +3,7 @@
 import fcntl
 import json
 import os
+import re
 from pathlib import Path
 import shlex
 import subprocess
@@ -95,7 +96,9 @@ def shell_segments(command):
             if part:
                 parts.append(part)
                 part = []
-            if token == "&":
+            # shlex groups adjacent punctuation, including "&\n" and ")&".
+            # Preserve ordinary conjunctions, pipes and file-descriptor redirections.
+            if "&" in re.sub(r"&&|\|&|&>>?|[<>]&", "", token):
                 raise ValueError("shell background jobs are disabled")
         else:
             part.append(token)
@@ -132,6 +135,19 @@ def remote_write(tokens):
     return False
 
 
+def ci_watch(tokens):
+    n = names(tokens)
+    return "gh" in n and (("run" in n and "watch" in n) or ("checks" in n and "--watch" in tokens))
+
+
+def detached_command(tokens):
+    n = names(tokens)
+    # Recognize the direct command and common prefixes; not a shell sandbox.
+    if n and n[0] in {"env", "timeout", "command", "exec"}:
+        return any(x in {"claude", "nohup", "setsid", "tmux", "screen"} for x in n[1:])
+    return bool(n and n[0] in {"claude", "nohup", "setsid", "tmux", "screen"})
+
+
 def pretool(data, run, launcher):
     tool = data.get("tool_name")
     args = data.get("tool_input")
@@ -157,16 +173,20 @@ def pretool(data, run, launcher):
     wrapped = (len(parts) == 1 and len(parts[0]) > 3 and parts[0][:3] == [str(launcher), "test", "--"]
                and not any(c in command for c in ";&|<>\n`$") )
     if wrapped:
-        # Do not let the wrapper become a route around publication checks.
-        if parts[0][3:] and remote_write(parts[0][3:]):
+        # The local test lock is not a way to bypass foreground/drain controls.
+        payload = parts[0][3:]
+        if remote_write(payload):
             return deny("The test wrapper cannot perform GitHub writes")
+        if ci_watch(payload):
+            return deny("The test wrapper is for local tests, not CI watches; use an allowed CI snapshot")
+        if detached_command(payload):
+            return deny("Do not launch separate sessions or detached jobs through the test wrapper")
         return {}
     for part in parts:
         n = names(part)
-        watching_ci = "gh" in n and (("run" in n and "watch" in n) or ("checks" in n and "--watch" in part))
-        if watching_ci and (drain or len(part) < 3 or n[0] != "timeout" or part[1] not in {"30s", "60s", "30", "60"} or n[2] != "gh"):
+        if ci_watch(part) and (drain or len(part) < 3 or n[0] != "timeout" or part[1] not in {"30s", "60s", "30", "60"} or n[2] != "gh"):
             return deny("Use a CI status snapshot; before drain, a foreground timeout 60s gh ... watch is permitted. During drain record pending CI instead of waiting.")
-        if any(x in {"claude", "nohup", "setsid", "tmux", "screen"} for x in names(part)[:1]):
+        if detached_command(part):
             return deny("Do not launch separate sessions or detached jobs")
         if recognized_test(part):
             return deny(f"Run tests via {shlex.quote(str(launcher))} test -- <command> in the intended worktree")
@@ -245,6 +265,8 @@ def finalize(run, root, rc, monitor_rc):
         reasons.append("task telemetry missing, incomplete, or non-terminal")
     if progress.get("interrupted"):
         reasons.append("interrupted task events observed; reconcile tests/workers")
+    if progress.get("result") != "success":
+        reasons.append("missing or non-successful CLI result event")
     if (run / "drain.request").exists():
         if not (run / "drain.ack").is_file() or cp.get("reason") != "drained" or cp.get("time", 0) < (run / "drain.request").stat().st_mtime:
             reasons.append("drain not acknowledged/checkpointed")

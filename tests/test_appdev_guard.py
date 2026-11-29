@@ -100,6 +100,50 @@ class GuardTests(unittest.TestCase):
         G.save(self.run / "progress.json", {"tasks": {}, "interrupted": True, "unparsed": 0})
         self.assertEqual(G.finalize(self.run, self.root, 0, 0), 3)
 
+    def test_background_and_wrapped_ci_admission(self):
+        prefix = shlex.quote(str(LAUNCHER)) + " test -- "
+        for command in ("sleep 2 &\n", "sleep 2 &\necho done", "(sleep 2)&\n", "timeout 60s nohup sleep 2",
+                        prefix + "gh run watch 123", prefix + "timeout 60s gh pr checks 123 --watch",
+                        prefix + "nohup sleep 2", prefix + "env setsid sleep 2"):
+            with self.subTest(command=command):
+                self.assertTrue(self.denied("Bash", command=command))
+        for command in ("echo ready && echo next", "echo ready 2>&1", "echo ready |& cat",
+                        "echo ready &>/dev/null", "timeout 60s gh run watch 123",
+                        prefix + "python -m pytest tests/test_a.py"):
+            with self.subTest(command=command):
+                self.assertFalse(self.denied("Bash", command=command))
+        (self.run / "drain.request").touch()
+        self.assertTrue(self.denied("Bash", command=prefix + "timeout 60s gh run watch 123"))
+        self.assertTrue(self.denied("Bash", command="timeout 60s gh run watch 123"))
+        self.assertFalse(self.denied("Bash", command="gh run view 123"))
+
+    def test_result_event_required(self):
+        self.hook("SessionStart")
+        G.save(self.run / "checkpoint.json", {"time": time.time(), "reason": "finished",
+                                            "note": "offline fixture", "worktrees": G.inventory(self.root)})
+        self.assertEqual(self.hook("Stop", background_tasks=[], session_crons=[]), {})
+        monitor = BASE / "bin/appdev_monitor.py"
+        cases = [
+            (None, 3),
+            ({"type": "result", "subtype": "error_during_execution"}, 3),
+            ({"type": "result", "subtype": "success", "is_error": True}, 3),
+            ({"type": "result", "subtype": "success", "is_error": False}, 0),
+        ]
+        for result, expected in cases:
+            with self.subTest(result=result):
+                events = [{"type": "system", "subtype": "init", "model": "fixture"}]
+                if result is not None:
+                    events.append(result)
+                subprocess.run([sys.executable, str(monitor), "stream", str(self.run)],
+                               input="".join(json.dumps(event) + "\n" for event in events),
+                               text=True, capture_output=True, check=True,
+                               env=dict(os.environ, APPDEV_COLOR="never"))
+                self.assertEqual(G.finalize(self.run, self.root, 0, 0), expected)
+                outcome = G.load(self.run / "outcome.json")
+                self.assertEqual(outcome["outcome"], "RECOVERY_REQUIRED" if expected else "CHECKPOINT_RECORDED")
+                if expected:
+                    self.assertIn("missing or non-successful CLI result event", outcome["reasons"])
+
     def test_cross_worktree_lock(self):
         sentinel = Path(self.temp.name) / "busy"
         output = Path(self.temp.name) / "order"
