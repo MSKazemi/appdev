@@ -278,7 +278,16 @@ printf 'PASS zero CLI exit without checkpoint requires recovery\n'
 git remote set-url origin git@github.com:MSKazemi/aws-dev-pipeline.git
 git remote set-url --push origin git@github.com:MSKazemi/aws-dev-pipeline.git
 expect_fail bash "$appdev" start
-printf 'PASS pipeline self-target guard\n' 
+fork="$work/renamed fork"
+git init -q "$fork"
+git -C "$fork" -c user.name=Test -c user.email=test@example.invalid commit -q --allow-empty -m initial
+git -C "$fork" remote add origin https://github.com/example/appdev-fork.git
+mkdir -p "$fork/bin"
+cp "$base/AUTONOMOUS_DEVELOPMENT_MASTER_PROMPT.md" "$fork/"
+cp "$base/bin/appdev_guard.py" "$fork/bin/"
+out=$(cd "$fork" && FAKE_REPO=example/appdev-fork bash "$appdev" check 2>&1) && { printf 'fork self-target accepted\n' >&2; exit 1; }
+[[ $out == *'not an AppDev checkout'* ]]
+printf 'PASS pipeline self-target guard (canonical name and renamed fork)\n'
 # Simulate a pre-monitor run record: status/stop remain compatible.
 mv "$run4/progress.json" "$run4/progress.saved"
 mv "$run4/activity.log" "$run4/activity.saved"

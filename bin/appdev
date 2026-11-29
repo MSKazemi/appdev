@@ -107,6 +107,13 @@ preflight() {
   observed=$(repo_from_remote "$push_remote") || die 'origin push URL must be a standard GitHub.com HTTPS or SSH URL'
   [[ ${repo,,} == "${observed,,}" ]] || die 'origin fetch and push repositories differ'
   [[ ${repo,,} != mskazemi/aws-dev-pipeline ]] || die 'run from an application repository, not aws-dev-pipeline'
+  # Forks, renames and extra clones of AppDev itself are refused by content
+  # and by Git identity, not only by the canonical repository name.
+  local install install_common
+  install=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
+  [[ ! -f "$root/AUTONOMOUS_DEVELOPMENT_MASTER_PROMPT.md" || ! -f "$root/bin/appdev_guard.py" ]] || die 'run from an application repository, not an AppDev checkout'
+  install_common=$(git -C "$install" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || install_common=''
+  [[ -z $install_common || $install_common != "$common" ]] || die 'run from an application repository, not the AppDev installation'
   version=$(claude --version) || die 'cannot determine Claude Code version'
   [[ $version =~ ([0-9]+)\.([0-9]+)\.([0-9]+) ]] || die 'cannot parse Claude Code version'
   local major=${BASH_REMATCH[1]} minor=${BASH_REMATCH[2]} patch=${BASH_REMATCH[3]}
