@@ -1,8 +1,12 @@
 # Changelog
 
-Notable changes to AppDev. The project is an experimental alpha and has no tagged releases yet.
+Notable changes to AppDev. The project is an experimental alpha; versions follow [Semantic Versioning](https://semver.org/) pre-release conventions.
 
 ## [Unreleased]
+
+## [0.1.0-alpha] - 2026-11-29
+
+First tagged alpha. It also includes all earlier launcher, guard, monitor and documentation work on `main`.
 
 ### Security
 - The session guard now classifies nested shell scripts. `bash -c`, `sh -c`, `dash -c`, `zsh -c` and `ksh -c` payloads (including behind simple `env`/`timeout`/`nice` prefixes and inside `appdev test --`), and executable `$(...)` and backtick substitutions, are checked like top-level commands. Previously a publishing Git or GitHub command wrapped in `bash -c` or `sh -c` passed the local-mode publication hold. Commands it cannot classify are denied.
@@ -16,3 +20,11 @@ Notable changes to AppDev. The project is an experimental alpha and has no tagge
 - Offline tests no longer inherit the developer's global or system Git configuration and hooks.
 - The release checker syntax-checks every shell script and compiles every Python module and test.
 - CI adds a static-analysis job: ShellCheck 0.11.0 (warnings and errors) and Ruff 0.17.6 (the correctness rules in `ruff.toml`), each pinned by checksum.
+
+### Documentation
+- Added this changelog and completed the README file table.
+- Cite the Agent SDK run_id ordering contract at both comparisons in the monitor and agent registry.
+- README notes that `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS` does not cover MCP tasks, so in publish mode a background MCP task can outlive a graceful drain.
+
+[Unreleased]: https://github.com/MSKazemi/aws-dev-pipeline/compare/v0.1.0-alpha...HEAD
+[0.1.0-alpha]: https://github.com/MSKazemi/aws-dev-pipeline/releases/tag/v0.1.0-alpha
