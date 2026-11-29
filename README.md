@@ -101,7 +101,17 @@ Use `appdev logs --lines 100 --follow` to view the last 100 activity lines and f
 
 Worker context uses short hashes of observed parent call identifiers; dispatch call identifiers correlate with worker output when the provider supplies them. Task identifiers use a separate namespace and are not assumed to be the same as call identifiers. Model names are marked requested or observed; elapsed values are based on locally received task start/end events, not provider execution timing. Repeated identical active progress is suppressed only in the readable log; raw events and snapshot counters are retained. Color indicates observed event type, not verified tests or merges. Readable logs sanitize control characters, not secrets. Status groups launcher, guard/recovery, observed workers and local tests while preserving the first lifecycle line.
 
-The example relative path assumes sibling checkouts; otherwise use the installed absolute path. Status shows the lock, configured slots, observed model and task events, recent activity and local worktrees. It distinguishes requested models from observed child models. Reported task states are not proof of worker health, acceptance or merges. Some CLI versions or mechanisms may omit task/model events. An old run started before this upgrade has no new telemetry: status still works, including the optional repository-wide GitHub snapshot, and logs reports their absence. Do not start a second controller or restart an active run solely to get the new display.
+The example relative path assumes sibling checkouts; otherwise use the installed absolute path. From any directory, including the AppDev installation checkout, you may explicitly select a local application checkout for monitoring:
+
+```bash
+appdev --repo ../my-app agents --watch
+appdev --repo /path/to/my-app status
+appdev --repo /path/to/my-app logs --follow
+```
+
+These examples assume `appdev` is installed or aliased; otherwise invoke the launcher's absolute path (or `./bin/appdev` from the pipeline checkout). The `--repo PATH` selector must precede the command and is supported only by `status`, `agents` (including `agent`), and `logs`. It never starts or stops a controller, scans unrelated repositories, or selects a target automatically. All viewers use the selected checkout's Git common directory, including linked worktrees. Agent and status views identify the selected checkout; a missing run message includes the target and selection hint, while invalid run metadata is reported separately. An empty target viewed with `agents` or `logs` does not initialize run metadata. Raw log stdout remains byte-preserving. Other commands must still be run from the intended application checkout.
+
+Status shows the lock, configured slots, observed model and task events, recent activity and local worktrees. It distinguishes requested models from observed child models. Reported task states are not proof of worker health, acceptance or merges. Some CLI versions or mechanisms may omit task/model events. An old run started before this upgrade has no new telemetry: status still works, including the optional repository-wide GitHub snapshot, and logs reports their absence. Do not start a second controller or restart an active run solely to get the new display.
 
 The optional GitHub snapshot uses bounded, read-only CLI queries for up to 20 open PRs and 10 latest workflow runs; it is repository-wide, not attributable to this agent run, and is not a quality gate. Default status makes no network or model calls. The log viewer releases control locks before following output; Ctrl+C in the separate viewer stops only that viewer. It follows the selected run, not future runs.
 

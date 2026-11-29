@@ -322,6 +322,10 @@ def display(run, life, now=None, colored=False):
     except (OSError, ValueError):
         slots = cap = None
     print(f"=== APPDEV AGENTS | {life} ===")
+    target = os.environ.get("APPDEV_VIEW_ROOT")
+    if target:
+        # Keep the path unambiguous and escape terminal control characters.
+        print("Target checkout: " + ascii(target))
     print(f"Run: {run.name} | Developer slots: {slots if cap else 'unknown'} | Configured subagent cap: {cap if cap else 'unknown'}")
     outcome = clean(load(run / "outcome.json").get("outcome"), 80)
     if outcome:

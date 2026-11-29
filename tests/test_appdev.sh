@@ -151,6 +151,7 @@ if grep -q 'SECRET_' "$run1/activity.log"; then echo 'raw payload leaked into ac
 agent_snapshot=$(bash "$appdev" agents)
 [[ $agent_snapshot == *'Configured subagent cap: 5'* && $agent_snapshot == *'Observed invocation states'* && $agent_snapshot == *'claude-haiku-test'* ]]
 [[ $agent_snapshot == *'Unlinked agent task observations: 1'* ]]
+[[ $(cd "$base"; bash "$appdev" --repo "$work/target" agents) == *'APPDEV AGENTS | RUNNING'*'Target checkout: '*"$work/target"*'claude-haiku-test'* ]]
 printf 'PASS readable logs, observed worker status, private raw stream and optional GitHub snapshot\n'
 expect_fail bash "$appdev" start 2
 (cd "$work/linked"; expect_fail bash "$appdev" start 1)
@@ -167,6 +168,42 @@ wait "$pid"; pid=''
 [[ $(timeout 5s bash "$appdev" agent --follow) == *'NOT_RUNNING'* ]]
 expect_fail bash "$appdev" agents --unknown
 printf 'PASS cooperative stop and exit recording\n'
+
+# Select a known application checkout from another directory; linked
+# worktrees must resolve to the same Git-common run history.
+[[ $(cd "$work"; bash "$appdev" --repo target agents) == *'Target checkout: '*"$work/target"*'Run: '*"${run1##*/}"* ]]
+[[ $(cd "$work"; timeout 5s bash "$appdev" --repo linked agent --watch) == *'Target checkout: '*"$work/linked"*'Run: '*"${run1##*/}"* ]]
+[[ $(cd "$work"; bash "$appdev" --repo target status) == NOT_RUNNING*'Target checkout: '*"$work/target"*'Outcome: CHECKPOINT_RECORDED'* ]]
+[[ $(cd "$work"; bash "$appdev" --repo target status --github) == *'PR #123 OPEN'*'CI #456 pending'* ]]
+(cd "$work"; bash "$appdev" --repo target logs --raw --lines 10000) > "$work/explicit-raw"
+cmp "$work/explicit-raw" "$run1/events.jsonl"
+mkdir "$work/no history"
+git init -q "$work/no history"
+empty="$work/no history/.git/appdev"
+message=$(cd "$work/no history"; bash "$appdev" agents --watch)
+[[ $message == 'No recorded run for target checkout:'*'appdev --repo PATH agents.'* ]]
+[[ ! -e "$empty" ]]
+message=$(cd "$work"; bash "$appdev" --repo 'no history' agents)
+[[ $message == 'No recorded run for target checkout:'*'appdev --repo PATH agents.'* ]]
+[[ ! -e "$empty" ]]
+expect_fail bash "$appdev" --repo "$work/no history" logs --raw
+[[ ! -e "$empty" ]]
+mkdir -p "$empty"
+printf '%s\n' '../outside' > "$empty/current"
+if bash "$appdev" --repo "$work/no history" agents > "$work/bad-pointer.out" 2> "$work/bad-pointer.err"; then
+  echo 'invalid current-run record was accepted' >&2; exit 1
+fi
+grep -Fq 'invalid current-run record for target checkout:' "$work/bad-pointer.err"
+[[ ! -s "$work/bad-pointer.out" && $(cat "$empty/current") == '../outside' ]]
+printf '%s\n' 'run.missing' > "$empty/current"
+expect_fail bash "$appdev" --repo "$work/no history" agents
+expect_fail bash "$appdev" --repo "$work/nonexistent" agents
+expect_fail bash "$appdev" --repo ''
+expect_fail bash "$appdev" --repo "$work/target" start 2
+expect_fail bash "$appdev" --repo "$work/target" stop
+expect_fail bash "$appdev" --repo "$work/target" test -- true
+GIT_DIR="$work/no history/.git" expect_fail bash "$appdev" --repo "$work/target" agents
+printf 'PASS explicit monitoring checkout, linked worktree, raw output, missing/invalid history and read-only scope\n'
 FAKE_EXIT=17 bash "$appdev" start 1 > "$work/second.log" 2>&1 & pid=$!
 for ((i=0;i<200;i++)); do
   if [[ $(cat "$state/current") != "${run1##*/}" ]]; then break; fi
