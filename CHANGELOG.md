@@ -4,6 +4,15 @@ Notable changes to AppDev. The project is an experimental alpha; versions follow
 
 ## [Unreleased]
 
+## [0.3.1-alpha] - 2026-11-30
+
+### Testing
+- Live publish-mode run against a real public GitHub repository ([MSKazemi/appdev-example](https://github.com/MSKazemi/appdev-example)) with real hosted Actions: both PRs were independently reviewed, merged only after the `unittest` check passed on their exact head (`--match-head-commit`), their issues closed, and `main` stayed green after each merge. A reviewer that died on a transient API network error was not counted as a review; the Brain retried it once. Routing matched on all six worker calls.
+- A fresh clone of `v0.3.0-alpha` from GitHub passed the offline check and preflighted a real target.
+
+### Documentation
+- README states that AppDev is independent and not affiliated with or endorsed by Anthropic or GitHub.
+
 ## [0.3.0-alpha] - 2026-11-30
 
 Live acceptance on real Claude Code in local, publish and real-GitHub runs, plus two startup and test-admission fixes found by those runs.
@@ -66,7 +75,8 @@ First tagged alpha. It also includes all earlier launcher, guard, monitor and do
 - Cite the Agent SDK run_id ordering contract at both comparisons in the monitor and agent registry.
 - README notes that `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS` does not cover MCP tasks, so in publish mode a background MCP task can outlive a graceful drain.
 
-[Unreleased]: https://github.com/MSKazemi/appdev/compare/v0.3.0-alpha...HEAD
+[Unreleased]: https://github.com/MSKazemi/appdev/compare/v0.3.1-alpha...HEAD
+[0.3.1-alpha]: https://github.com/MSKazemi/appdev/compare/v0.3.0-alpha...v0.3.1-alpha
 [0.3.0-alpha]: https://github.com/MSKazemi/appdev/compare/v0.2.0-alpha...v0.3.0-alpha
 [0.2.0-alpha]: https://github.com/MSKazemi/appdev/compare/v0.1.0-alpha...v0.2.0-alpha
 [0.1.0-alpha]: https://github.com/MSKazemi/appdev/releases/tag/v0.1.0-alpha
