@@ -24,6 +24,7 @@ fi
 mode=${1:-help}
 color=${APPDEV_COLOR:-auto}
 valid_color() { [[ $1 == auto || $1 == always || $1 == never ]]; }
+case ${APPDEV_THEME:-dark} in dark|light) ;; *) die 'APPDEV_THEME must be dark or light' ;; esac
 case "$mode" in
   help|-h|--help) usage; exit 0 ;;
   start)

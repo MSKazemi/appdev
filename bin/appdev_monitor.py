@@ -10,7 +10,7 @@ import sys
 import threading
 import time
 
-from appdev_agents import AgentRegistry, lifecycle
+from appdev_agents import AgentRegistry, lifecycle, sgr
 
 
 INTERRUPTED = {"stopped", "killed", "cancelled", "canceled"}
@@ -74,7 +74,7 @@ def present(line, colored):
         level, hue = "OK", "32"
     elif role in {"TASK", "RESULT"}:
         hue = "90"
-    return f"\x1b[90m{stamp}\x1b[0m  \x1b[{hue}m{level:<5} {role:<13}\x1b[0m {message}"
+    return f"\x1b[{sgr(90)}m{stamp}\x1b[0m  \x1b[{sgr(hue)}m{level:<5} {role:<13}\x1b[0m {message}"
 
 
 def format_logs():

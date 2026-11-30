@@ -4,6 +4,9 @@ Notable changes to AppDev. The project is an experimental alpha; versions follow
 
 ## [Unreleased]
 
+### Added
+- `APPDEV_THEME=light` (default `dark`) uses darker hues in the activity log and agents viewer for light terminal backgrounds; an unknown theme is rejected.
+
 ## [0.2.0-alpha] - 2026-11-29
 
 The Brain session is now isolated from the operator's personal Claude Code setup. **Migration:** move a target's Claude permission rules (and any `attribution` setting) from user scope into the target's `.claude/settings.json` or `.claude/settings.local.json`.

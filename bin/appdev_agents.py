@@ -23,6 +23,16 @@ RETRY_REASONS = {"rate_limit": "rate limit", "overloaded": "provider overloaded"
 STALE_SECONDS = 120
 
 
+# APPDEV_THEME=light swaps hues that are hard to read on light backgrounds.
+# Labels always carry the meaning; color is never the only signal.
+LIGHT = {"36": "38;5;24", "33": "38;5;130", "32": "38;5;28", "90": "38;5;240"}
+
+
+def sgr(code):
+    code = str(code)
+    return LIGHT.get(code, code) if os.environ.get("APPDEV_THEME") == "light" else code
+
+
 def obj(value):
     return value if isinstance(value, dict) else {}
 
@@ -377,7 +387,7 @@ def display(run, life, now=None, colored=False):
         if colored:
             hue = {"ACTIVE": 32, "WAITING": 33, "IDLE": 36, "STARTING": 34, "FAILED": 31,
                    "RETURN_ERROR": 31, "INTERRUPTED": 31, "UNKNOWN": 33}.get(state, 90)
-            label = f"\x1b[{hue}m{label}\x1b[0m"
+            label = f"\x1b[{sgr(hue)}m{label}\x1b[0m"
         model = clean(row.get("model"), 80) or "?"
         requested = clean(row.get("requested_model"), 80) or "?"
         phase = clean(row.get("phase"), 120)
@@ -388,7 +398,7 @@ def display(run, life, now=None, colored=False):
             route = comparison(row)
             route_label = "routing=" + route
             if colored and route == "MISMATCH":
-                route_label = "\x1b[31m" + route_label + "\x1b[0m"
+                route_label = f"\x1b[{sgr(31)}m" + route_label + "\x1b[0m"
             details = route_label + (" | " + details if details else "")
         seen_text = f"{seen}s ago" if seen is not None else "unknown"
         print(f"{key:<15} {label} {seen_text:<10} {model + ' / ' + requested:<34} {details}")

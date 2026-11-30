@@ -393,6 +393,11 @@ cp "$work/presentation/events.jsonl" "$late_run/events.jsonl"
 [[ $(bash "$appdev" logs --lines 1 --color never) == *'[TOOL ERROR]'* ]]
 [[ $(bash "$appdev" logs --lines 2 --color auto | wc -l) == 2 ]]
 [[ $(env -u NO_COLOR TERM=xterm bash "$appdev" logs --lines 1 --color always) == *$'\e['* ]]
+# The light theme swaps hard-to-read hues; the default stays on the 16-color set.
+[[ $(env -u NO_COLOR TERM=xterm APPDEV_THEME=light bash "$appdev" logs --lines 1 --color always) == *$'\e[38;5;'* ]]
+[[ $(env -u NO_COLOR TERM=xterm bash "$appdev" logs --lines 1 --color always) != *$'\e[38;5;'* ]]
+[[ $(env -u NO_COLOR TERM=xterm APPDEV_THEME=light bash "$appdev" logs --lines 1 --color never) != *$'\e['* ]]
+expect_fail env APPDEV_THEME=solarized bash "$appdev" logs --lines 1
 [[ $(NO_COLOR=1 TERM=xterm bash "$appdev" logs --lines 1 --color always) != *$'\e['* ]]
 [[ $(env -u NO_COLOR TERM=dumb bash "$appdev" logs --lines 1 --color always) != *$'\e['* ]]
 bash "$appdev" logs --raw --lines 10000 --color always > "$work/raw-view"
