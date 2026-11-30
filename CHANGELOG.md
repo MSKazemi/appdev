@@ -4,8 +4,15 @@ Notable changes to AppDev. The project is an experimental alpha; versions follow
 
 ## [Unreleased]
 
+## [0.3.0-alpha] - 2026-11-30
+
+Live acceptance on real Claude Code in local, publish and real-GitHub runs, plus two startup and test-admission fixes found by those runs.
+
 ### Testing
 - Live publish-mode pilot (real Claude Code 2.1.332, fake `gh` with PRs, green checks and merges into a local bare remote): the security-relevant issue went first as `complex:`/Sonnet, every PR had an independent `review:`/Sonnet reviewer, workers never published, and the Brain merged both PRs with `--match-head-commit`. Requested and observed models matched on all five calls.
+- Live publish-mode run against a real private GitHub repository: real PRs and independent reviews; every Actions job was refused by GitHub for an account billing reason, so the checks failed, and the Brain merged nothing and recorded the blocker with resume steps on each PR.
+- Live drain while a PR's remote CI was still pending: acknowledged, nothing merged, the pending check recorded against the PR head, no new agents, other issues unclaimed.
+- Two concurrent runs on distinct targets from one installation: separate state and test locks, both `CHECKPOINT_RECORDED`.
 - A structured rewrite of the master prompt was A/B-tested live against the current prompt and rejected: it stopped all work on a guard denial in one round and used about 60% more Sonnet output and context in another. The current prompt stays.
 
 ### Fixed
@@ -59,6 +66,7 @@ First tagged alpha. It also includes all earlier launcher, guard, monitor and do
 - Cite the Agent SDK run_id ordering contract at both comparisons in the monitor and agent registry.
 - README notes that `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS` does not cover MCP tasks, so in publish mode a background MCP task can outlive a graceful drain.
 
-[Unreleased]: https://github.com/MSKazemi/appdev/compare/v0.2.0-alpha...HEAD
+[Unreleased]: https://github.com/MSKazemi/appdev/compare/v0.3.0-alpha...HEAD
+[0.3.0-alpha]: https://github.com/MSKazemi/appdev/compare/v0.2.0-alpha...v0.3.0-alpha
 [0.2.0-alpha]: https://github.com/MSKazemi/appdev/compare/v0.1.0-alpha...v0.2.0-alpha
 [0.1.0-alpha]: https://github.com/MSKazemi/appdev/releases/tag/v0.1.0-alpha
