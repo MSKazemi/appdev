@@ -4,6 +4,9 @@ Notable changes to AppDev. The project is an experimental alpha; versions follow
 
 ## [Unreleased]
 
+### Fixed
+- A run could fail at startup with "Goal condition is limited to 4000 characters": the `/goal` text embedded the launcher, drain-marker and run paths several times, so a deep target path pushed it over Claude Code's limit (seen live at 4031). The goal now carries only the completion condition (under 1000 characters, no paths); run-specific instructions are appended to the master prompt as a "This run" section in the private `brain-prompt.md`.
+
 ### Added
 - The test wrapper may be entered as `cd PLAIN_PATH && LAUNCHER test -- COMMAND`. Live pilots showed the Brain and workers using this form to run tests in a worktree; the guard denied it, and in one run that stopped all work. The path must be a single plain token and nothing else may be chained; every other compound form is still classified and denied as before.
 - `APPDEV_THEME=light` (default `dark`) uses darker hues in the activity log and agents viewer for light terminal backgrounds; an unknown theme is rejected.

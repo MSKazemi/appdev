@@ -157,6 +157,18 @@ grep -Fxq -- '--effort' "$run1/drain.request.args"
 grep -Fxq -- 'high' "$run1/drain.request.args"
 grep -Fq -- '/goal Completion condition (local publication mode): every eligible backlog issue is either prepared locally' "$run1/drain.request.args"
 grep -Fq -- 'verifying main are outside local mode and are not required for completion' "$run1/drain.request.args"
+# The goal holds only the completion condition: short and free of run paths
+# (Claude Code rejects goals over 4000 characters). Run details go in the brief.
+goal_arg=$(grep -F -- '/goal ' "$run1/drain.request.args")
+(( ${#goal_arg} < 1500 )) || { printf 'goal too long: %s\n' "${#goal_arg}" >&2; exit 1; }
+[[ $goal_arg != *"$run1"* ]]
+grep -Fxq -- "$run1/brain-prompt.md" "$run1/drain.request.args"
+cmp <(head -c "$(wc -c < "$run1/runtime/AUTONOMOUS_DEVELOPMENT_MASTER_PROMPT.md")" "$run1/brain-prompt.md") "$run1/runtime/AUTONOMOUS_DEVELOPMENT_MASTER_PROMPT.md"
+grep -Fq -- '## This run' "$run1/brain-prompt.md"
+grep -Fq -- "Drain marker: $run1/drain.request." "$run1/brain-prompt.md"
+grep -Fq -- "cd WORKTREE_PATH && $run1/runtime/bin/appdev test -- COMMAND" "$run1/brain-prompt.md"
+grep -Fq -- "$run1/before.json" "$run1/brain-prompt.md"
+grep -Fq -- 'Publication mode: local.' "$run1/brain-prompt.md"
 if grep -Fq -- 'is merged with main verified' "$run1/drain.request.args"; then printf 'wrong completion condition for run1\n' >&2; exit 1; fi
 [[ $(bash "$appdev" status) == RUNNING* ]]
 for ((i=0;i<200;i++)); do
@@ -254,6 +266,7 @@ run2=$(wait_ready)
 # Publish mode states its own completion condition (merged and main verified).
 grep -Fq -- '/goal Completion condition (publish publication mode): every eligible backlog issue is merged with main verified' "$run2/drain.request.args"
 if grep -Fq -- 'outside local mode' "$run2/drain.request.args"; then printf 'wrong completion condition for run2\n' >&2; exit 1; fi
+grep -Fq -- 'Publication mode: publish.' "$run2/brain-prompt.md"
 cmp "$install/AUTONOMOUS_DEVELOPMENT_MASTER_PROMPT.md" "$run2/runtime/AUTONOMOUS_DEVELOPMENT_MASTER_PROMPT.md"
 if cmp -s "$run1/runtime/AUTONOMOUS_DEVELOPMENT_MASTER_PROMPT.md" "$run2/runtime/AUTONOMOUS_DEVELOPMENT_MASTER_PROMPT.md"; then
   echo 'new run did not capture updated prompt' >&2; exit 1

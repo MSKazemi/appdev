@@ -406,19 +406,28 @@ case "$mode" in
     flock -u 8
     exec 8>&-
     cd -- "$root"
-    # The /goal evaluator judges this whole text, so the completion condition
-    # comes first and is stated per publication mode.
+    # The /goal evaluator judges this text and Claude Code caps it at 4000
+    # characters, so it holds only the completion condition (no paths).
+    # Run-specific instructions go in the system prompt's "This run" section.
     if [[ $publication == local ]]; then
       done_when="every eligible backlog issue is either prepared locally (committed on its own branch and tested through the launcher test wrapper) or blocked with recorded evidence, or an operator drain was acknowledged and all admitted work finished or checkpointed; and a final appdev checkpoint is recorded. Merging, pushing, pull requests, remote CI and verifying main are outside local mode and are not required for completion"
     else
       done_when="every eligible backlog issue is merged with main verified, or blocked with recorded evidence (including pending CI or required human review), or an operator drain was acknowledged and all admitted work finished or checkpointed; and a final appdev checkpoint is recorded"
     fi
-    goal="/goal Completion condition ($publication publication mode): $done_when. Instructions: execute the existing eligible application backlog under the appended master prompt, using up to $slots isolated development slots, until the completion condition holds. Before every new claim or dispatch, at worker/CI completion, and during bounded waits, check whether APPDEV_DRAIN_FILE exists at $APPDEV_DRAIN_FILE. If it exists, claim no new issues; finish or safely checkpoint every previously assigned task, collect all worker results, report any blocked work and, in publish mode, verify eligible merges and main. Do not exit merely because one PR is opened or one worker finishes. The terminal report must identify the completion reason, exact PR and commit evidence, pending checks, blocked work, and whether active workers remain. Do not claim completion without evidence. Respect existing permissions and subscription limits."
-    goal+=" Guard enabled: use foreground subagents and shell calls only. All local tests use the exact launcher path $APPDEV_LAUNCHER test -- COMMAND in the correct worktree, either run from that worktree or as cd WORKTREE_PATH && $APPDEV_LAUNCHER test -- COMMAND with no other chaining (one test process admitted at a time). Before any new claims inspect $run/before.json and reconcile existing dirty, locked or detached worktrees and previous runs; do not overwrite or duplicate work. Publication mode is $publication: local means no pushes, PR creation or GitHub mutations; publish still requires every target-specific approval, including pre-PR human review. On drain, use $APPDEV_LAUNCHER ack, finish or checkpoint already admitted work, record pending remote CI instead of waiting indefinitely, and do not spawn new workers. Before terminal response call $APPDEV_LAUNCHER checkpoint drained|finished|blocked NOTE with a concise note covering all worktrees, PRs/checks and recovery actions; then return the report without additional tools. Do not equate checkpoint with verified merges."
-    goal+=" Model routing: every Agent/Task call must pass an explicit model alias and description beginning routine: (haiku), review: (sonnet), complex: (sonnet), or escalation: (sonnet), followed by the specific task or reason. Do not rely on defaults or use another model. Inspect observed model evidence with the exact launcher path $APPDEV_LAUNCHER agents. Report missing observations as unknown; report a model mismatch or unavailable model access as a blocker for affected new dispatches rather than repeatedly falling back. Do not interrupt existing work merely to collect model evidence."
-    if [[ $publication == local ]]; then
-      goal+=" In local mode do not wait for remote CI or publication you cannot authorize, and do not mark GitHub items Done."
-    fi
+    goal="/goal Completion condition ($publication publication mode): $done_when. Work the existing eligible backlog under the appended master prompt and its \"This run\" section, using up to $slots isolated development slots, until this condition holds. Do not stop merely because one PR is opened or one worker finishes, and do not claim completion without evidence. The terminal report states the completion reason, exact commit and PR evidence, pending checks, blocked work and whether any worker is still active."
+    brief="$run/brain-prompt.md"
+    {
+      cat -- "$prompt"
+      printf '\n\n## This run\n\n'
+      printf -- '- Launcher (type this literal path, never a $ variable): %s\n' "$APPDEV_LAUNCHER"
+      printf -- '- Publication mode: %s. Local means no pushes, PR creation or GitHub mutations, no waiting for remote CI you cannot trigger, and no marking GitHub items Done. Publish still requires every target-specific approval, including pre-PR human review.\n' "$publication"
+      printf -- '- Drain marker: %s. Check whether it exists before every new claim or dispatch, at worker/CI completion and during bounded waits. If it exists: claim no new issues, run `%s ack`, finish or safely checkpoint every admitted task, collect all worker results, report blocked work, record pending remote CI instead of waiting, spawn no new workers, and in publish mode verify eligible merges and main.\n' "$APPDEV_DRAIN_FILE" "$APPDEV_LAUNCHER"
+      printf -- '- Before any new claim, read %s and reconcile existing dirty, locked or detached worktrees and previous runs; do not overwrite or duplicate work.\n' "$run/before.json"
+      printf -- '- Guard: foreground subagents and shell calls only. Every local test runs as `%s test -- COMMAND` from its worktree, or as `cd WORKTREE_PATH && %s test -- COMMAND` with no other chaining; one test process is admitted at a time.\n' "$APPDEV_LAUNCHER" "$APPDEV_LAUNCHER"
+      printf -- '- Model routing: every Agent/Task call passes an explicit model and a description starting `routine:` (haiku), `review:` (sonnet), `complex:` (sonnet) or `escalation:` (sonnet), then the specific task or reason. Check observed models with `%s agents`; report missing observations as unknown, and a mismatch or unavailable model as a blocker for affected new dispatches instead of repeated fallback.\n' "$APPDEV_LAUNCHER"
+      printf -- '- Before the terminal response run `%s checkpoint drained|finished|blocked NOTE`, with a concise note covering all worktrees, PRs/checks and recovery actions, then return the report without more tool calls. A checkpoint is not verified merges. Respect existing permissions and subscription limits.\n' "$APPDEV_LAUNCHER"
+    } > "$brief" || die 'could not write the run brief'
+    (( ${#goal} <= 4000 )) || die 'internal error: /goal text exceeds the 4000-character limit'
     printf 'Starting Sonnet Brain with up to %s development slots (%s publication).\nRun: %s\n' "$slots" "$publication" "$run" >&2
     export CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=0
     export CLAUDE_CODE_DISABLE_ADVISOR_TOOL=1
@@ -434,7 +443,7 @@ case "$mode" in
     # of the unattended session. Git-level hooks still apply to commits.
     claude -p --model sonnet --effort "$effort" --permission-mode dontAsk \
       --setting-sources project,local --strict-mcp-config --settings "$run/settings.json" \
-      --append-system-prompt-file "$prompt" \
+      --append-system-prompt-file "$brief" \
       --append-subagent-system-prompt "Work only on the Brain's assigned task in its verified worktree. Do not claim issues, change project status, publish PRs, merge, deploy, alter policy or spend resources. Use foreground commands only and use $APPDEV_LAUNCHER test -- COMMAND for every local test, from your worktree or as cd WORKTREE_PATH && $APPDEV_LAUNCHER test -- COMMAND (no other chaining). Do not start a full suite unless target policy requires it and Brain assigned it. Report exact scope, SHA, checks, failures, uncommitted changes and limitations; do not spawn nested agents." \
       --output-format stream-json --verbose "$goal" | python3 "$monitor" stream "$run"
     codes=("${PIPESTATUS[@]}")
