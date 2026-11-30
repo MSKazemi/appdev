@@ -94,6 +94,18 @@ class GuardTests(unittest.TestCase):
         G.configure(self.run_dir, LAUNCHER, self.root, "publish")
         self.assertFalse(self.denied("Bash", command="bash -c 'git push origin feature'"))
 
+    def test_cd_into_worktree_before_wrapper(self):
+        # Entering the intended worktree first is the documented way to run a test there.
+        prefix = shlex.quote(str(LAUNCHER)) + " test -- "
+        for cd in ("cd .claude/worktrees/agent-1 && ", "cd /tmp/wt-2&&", "  cd ../wt_3 &&  "):
+            self.assertFalse(self.denied("Bash", command=cd + prefix + "python3 -m unittest -q"), cd)
+        # The prefix is only a plain directory change; everything else is still classified.
+        for command in ("cd $HOME && " + prefix + "pytest", "cd 'a b' && " + prefix + "pytest",
+                        "cd x; rm -rf y && " + prefix + "pytest", "cd `pwd` && " + prefix + "pytest",
+                        "cd x && pytest tests", "cd x && " + prefix + "pytest && git push origin main",
+                        "cd x && " + prefix + "bash -c 'git push'", "cd x && cd y && " + prefix + "pytest"):
+            self.assertTrue(self.denied("Bash", command=command), command)
+
     def test_explicit_model_admission(self):
         self.assertEqual(self.settings["env"]["CLAUDE_CODE_SUBAGENT_MODEL"], "haiku")
         self.assertEqual(self.settings["env"]["CLAUDE_CODE_SUBAGENT_MODEL_FORCE"], "0")

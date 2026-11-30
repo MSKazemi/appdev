@@ -326,6 +326,11 @@ def detached_command(tokens):
     return bool(n and n[0] in {"claude", "nohup", "setsid", "tmux", "screen"})
 
 
+# `cd DIR && LAUNCHER test -- ...`: DIR must be one plain path token (no quotes,
+# expansions or shell syntax), so the prefix can only change the directory.
+CD_PREFIX = re.compile(r"[ \t]*cd[ \t]+[A-Za-z0-9_./~+:@%,=-]+[ \t]*&&[ \t]*")
+
+
 def pretool(data, run, launcher):
     tool = data.get("tool_name")
     args = data.get("tool_input")
@@ -356,10 +361,13 @@ def pretool(data, run, launcher):
         parts = shell_segments(command)
     except ValueError:
         return deny("Use a simple, parseable foreground command, without shell background jobs")
-    # The supported wrapper invocation is deliberately a single argv command.
-    top = _segments(command)
+    # The supported wrapper invocation is deliberately a single argv command,
+    # optionally preceded by `cd PLAIN_PATH &&` to enter the intended worktree.
+    entry = CD_PREFIX.match(command)
+    wrapper = command[entry.end():] if entry else command
+    top = _segments(wrapper)
     wrapped = (len(top) == 1 and len(top[0]) > 3 and top[0][:3] == [str(launcher), "test", "--"]
-               and not any(c in command for c in ";&|<>\n`$") )
+               and not any(c in wrapper for c in ";&|<>\n`$") )
     if wrapped:
         # The local test lock is not a way to bypass foreground/drain controls.
         # Nested shell scripts in the payload get the same classification.
