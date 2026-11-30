@@ -4,6 +4,10 @@ Notable changes to AppDev. The project is an experimental alpha; versions follow
 
 ## [Unreleased]
 
+### Testing
+- Live publish-mode pilot (real Claude Code 2.1.332, fake `gh` with PRs, green checks and merges into a local bare remote): the security-relevant issue went first as `complex:`/Sonnet, every PR had an independent `review:`/Sonnet reviewer, workers never published, and the Brain merged both PRs with `--match-head-commit`. Requested and observed models matched on all five calls.
+- A structured rewrite of the master prompt was A/B-tested live against the current prompt and rejected: it stopped all work on a guard denial in one round and used about 60% more Sonnet output and context in another. The current prompt stays.
+
 ### Fixed
 - A run could fail at startup with "Goal condition is limited to 4000 characters": the `/goal` text embedded the launcher, drain-marker and run paths several times, so a deep target path pushed it over Claude Code's limit (seen live at 4031). The goal now carries only the completion condition (under 1000 characters, no paths); run-specific instructions are appended to the master prompt as a "This run" section in the private `brain-prompt.md`.
 
