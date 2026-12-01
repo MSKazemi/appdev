@@ -4,15 +4,15 @@ set -euo pipefail
 umask 077
 
 die() { printf 'appdev: %s\n' "$*" >&2; exit 1; }
-usage() { printf 'Usage: appdev check | start [1-6] [--publish] [--recover] | status [--github] | agents [--watch|--follow] | logs [--follow] [--raw] [--lines N] [--color auto|always|never] | stop | recover | test -- COMMAND [ARG...]\n       appdev --repo PATH {status|agents|logs} [OPTIONS]\nThe --repo selector is for monitoring only; PATH is a local application checkout.\nStop requests a graceful drain; it does not kill processes.\n'; }
+usage() { printf 'Usage: appdev check | start [1-6] [--publish] [--recover] | status [--github] | agents [--watch|--follow] | issues [--watch|--follow] [--today] | logs [--follow] [--raw] [--lines N] [--color auto|always|never] | stop | recover | test -- COMMAND [ARG...]\n       appdev --repo PATH {status|agents|logs|issues} [OPTIONS]\nThe --repo selector is for monitoring only; PATH is a local application checkout.\nStop requests a graceful drain; it does not kill processes.\n'; }
 checkout=.
 if [[ ${1:-} == --repo ]]; then
-  [[ $# -ge 3 && -n $2 ]] || die 'use appdev --repo PATH status|agents|logs [OPTIONS]'
+  [[ $# -ge 3 && -n $2 ]] || die 'use appdev --repo PATH status|agents|logs|issues [OPTIONS]'
   checkout=$2
   shift 2
   case "$1" in
-    status|agent|agents|logs) ;;
-    *) die '--repo is supported only for status, agents (agent) and logs; run other commands from the target checkout' ;;
+    status|agent|agents|logs|issues) ;;
+    *) die '--repo is supported only for status, agents (agent), logs and issues; run other commands from the target checkout' ;;
   esac
   [[ -d "$checkout" ]] || die 'specified --repo path is not a directory'
   # Explicit selection must not silently resolve to another checkout through
@@ -53,6 +53,16 @@ case "$mode" in
     fi
     valid_color "$color" || die 'APPDEV_COLOR must be auto, always or never'
     ;;
+  issues)
+    issues_watch=0; issues_today=0
+    for flag in "${@:2}"; do
+      case "$flag" in
+        --watch|--follow) (( issues_watch == 0 )) || die 'duplicate issues watch option'; issues_watch=1 ;;
+        --today) (( issues_today == 0 )) || die 'duplicate issues --today'; issues_today=1 ;;
+        *) die 'issues accepts --watch (or --follow) and --today' ;;
+      esac
+    done
+    ;;
   logs)
     follow=0; raw=0; lines=40
     shift
@@ -79,7 +89,7 @@ case "$mode" in
 esac
 command -v git >/dev/null || die 'git is required'
 command -v flock >/dev/null || die 'flock is required (Linux/util-linux)'
-root=$(git -C "$checkout" rev-parse --show-toplevel 2>/dev/null) || die 'select a local application Git checkout: cd into it or use appdev --repo PATH status|agents|logs'
+root=$(git -C "$checkout" rev-parse --show-toplevel 2>/dev/null) || die 'select a local application Git checkout: cd into it or use appdev --repo PATH status|agents|logs|issues'
 common=$(git -C "$root" rev-parse --path-format=absolute --git-common-dir) || die 'cannot find the Git common directory'
 # Resolve a standard GitHub.com origin without printing credential-bearing URLs.
 repo_from_remote() {
@@ -91,6 +101,96 @@ repo_from_remote() {
     return 1
   fi
 }
+# The issue viewer is independent of the run and its control/test locks.
+if [[ $mode == issues ]]; then
+  command -v gh >/dev/null || die 'GitHub CLI is required'
+  command -v python3 >/dev/null || die 'Python 3 is required'
+  remote=$(git -C "$root" remote get-url --all origin 2>/dev/null) || die 'target checkout needs an origin remote'
+  repo=$(repo_from_remote "$remote") || die 'origin must be a standard GitHub.com HTTPS or SSH URL without embedded credentials'
+  exec python3 - "$repo" "$issues_watch" "$issues_today" <<'PY'
+import datetime as dt
+import json
+import os
+import subprocess
+import sys
+import time
+
+repo, watch, today_only = sys.argv[1:]
+limit = 1000
+
+
+def fetch(state):
+    env = dict(os.environ, GH_PROMPT_DISABLED="1", GH_PAGER="cat", GH_NO_UPDATE_NOTIFIER="1")
+    command = ["gh", "issue", "list", "--repo", "github.com/" + repo,
+               "--state", state, "--limit", str(limit), "--json",
+               "number,title,state,stateReason,closedAt"]
+    try:
+        result = subprocess.run(command, env=env, capture_output=True, timeout=60, check=True)
+        rows = json.loads(result.stdout)
+        if not isinstance(rows, list) or len(rows) > limit:
+            raise ValueError("unexpected issue list")
+        seen = set()
+        for row in rows:
+            if (not isinstance(row, dict) or type(row.get("number")) is not int
+                    or row["number"] <= 0 or row["number"] in seen
+                    or row.get("state") != state.upper() or not isinstance(row.get("title"), str)):
+                raise ValueError("invalid or duplicate issue")
+            seen.add(row["number"])
+            if state == "closed":
+                value = row.get("closedAt")
+                if not isinstance(value, str):
+                    raise ValueError("missing closure timestamp")
+                closed = dt.datetime.fromisoformat(value.replace("Z", "+00:00"))
+                if closed.tzinfo is None:
+                    raise ValueError("missing closure timezone")
+                row["closed"] = closed
+        return rows
+    except (OSError, ValueError, subprocess.SubprocessError) as exc:
+        raise RuntimeError(f"{state} issue snapshot unavailable ({type(exc).__name__})") from None
+
+
+def display():
+    opened, closed = fetch("open"), fetch("closed")
+    if {r["number"] for r in opened} & {r["number"] for r in closed}:
+        raise RuntimeError("issues changed state during the snapshot; retry")
+    now = dt.datetime.now().astimezone()
+    completed = [r for r in closed if r.get("stateReason") == "COMPLETED"]
+    other = [r for r in closed if r.get("stateReason") in ("NOT_PLANNED", "DUPLICATE")]
+    today = [r for r in completed if r["closed"].astimezone().date() == now.date()]
+    print(f"APPDEV ISSUES | {repo} | {now.isoformat(timespec='seconds')}")
+    print("Repository-wide GitHub snapshot (not AppDev-run attribution)")
+    print(f"Open issues: {len(opened)}")
+    print(f"Closed as completed: {len(completed)}")
+    print(f"Closed not planned / duplicate: {len(other)}")
+    print(f"Closed with unknown reason: {len(closed) - len(completed) - len(other)}")
+    print(f"Completed today ({now.date()}, local time): {len(today)}")
+    if len(opened) == limit or len(closed) == limit:
+        print(f"WARNING: {limit}-issue limit reached for a state; affected counts and lists may be incomplete.")
+    selected = today if today_only == "1" else completed
+    print("\nCompleted today (sample):" if today_only == "1" else "\nRecent completed issues (sample):")
+    if not selected:
+        print("  None in sample.")
+    for row in sorted(selected, key=lambda r: (r["closed"], r["number"]), reverse=True)[:10]:
+        title = "".join(c if c.isprintable() else " " for c in row["title"])[:160]
+        print(f"  #{row['number']}  {row['closed'].astimezone():%Y-%m-%d %H:%M}  {title}")
+    print("Closure is not proof of tests, merges, or post-merge verification.")
+    print("See appdev status --github for open PRs and CI.", flush=True)
+
+
+try:
+    while True:
+        display()
+        if watch != "1":
+            break
+        time.sleep(60)
+        print()
+except KeyboardInterrupt:
+    sys.exit(0)
+except RuntimeError as exc:
+    print(f"appdev: {exc}; check gh auth status --hostname github.com and retry.", file=sys.stderr)
+    sys.exit(1)
+PY
+fi
 preflight() {
   command -v claude >/dev/null || die 'Claude Code is required'
   command -v gh >/dev/null || die 'GitHub CLI is required'

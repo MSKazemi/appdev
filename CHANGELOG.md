@@ -4,6 +4,9 @@ Notable changes to AppDev. The project is an experimental alpha; versions follow
 
 ## [Unreleased]
 
+### Added
+- Read-only `appdev issues`, `--today` and `--watch` (also via `--repo PATH`) report bounded repository-wide GitHub issue counts and recent completed closures without starting Claude or creating run metadata. Closure reasons, sampling limits, local-day filtering and errors are explicit; issue closure does not establish verified integration or run attribution.
+
 ### Changed
 - Explicitly disable Claude Code dynamic workflows at session startup and in the pinned session settings, in addition to the existing `Workflow` tool guard. Their separate concurrency, retries and recovery contract have not been accepted for unattended AppDev runs. Offline regressions cover the environment flag, generated settings and local/publish/drain tool admission.
 
