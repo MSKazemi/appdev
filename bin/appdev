@@ -4,7 +4,7 @@ set -euo pipefail
 umask 077
 
 die() { printf 'appdev: %s\n' "$*" >&2; exit 1; }
-usage() { printf 'Usage: appdev check | start [1-6] [--publish] [--recover] | status [--github] | agents [--watch|--follow] | issues [--watch|--follow] [--today] | logs [--follow] [--raw] [--lines N] [--color auto|always|never] | stop | recover | test -- COMMAND [ARG...]\n       appdev --repo PATH {status|agents|logs|issues} [OPTIONS]\nThe --repo selector is for monitoring only; PATH is a local application checkout.\nStop requests a graceful drain; it does not kill processes.\n'; }
+usage() { printf 'Usage: appdev check | start [1-6] [--publish] [--recover] [--review-specialist=NAME] [--native-sandbox] [--native-metrics] | status [--github] | agents [--watch|--follow] | issues [--watch|--follow] [--today] | logs [--follow] [--raw] [--lines N] [--color auto|always|never] | stop | recover | test -- COMMAND [ARG...]\n       appdev --repo PATH {status|agents|logs|issues} [OPTIONS]\nThe --repo selector is for monitoring only; PATH is a local application checkout.\nStop requests a graceful drain; it does not kill processes.\n'; }
 checkout=.
 if [[ ${1:-} == --repo ]]; then
   [[ $# -ge 3 && -n $2 ]] || die 'use appdev --repo PATH status|agents|logs|issues [OPTIONS]'
@@ -29,6 +29,7 @@ case "$mode" in
   help|-h|--help) usage; exit 0 ;;
   start)
     slots=3; publication=local; recovery=0; count_seen=0
+    review_specialist=''; native_sandbox=0; native_metrics=0
     valid_color "$color" || die 'APPDEV_COLOR must be auto, always or never'
     export APPDEV_COLOR="$color"
     for flag in "${@:2}"; do
@@ -36,9 +37,19 @@ case "$mode" in
         [1-6]) (( count_seen == 0 )) || die 'duplicate developer count'; slots=$flag; count_seen=1 ;;
         --publish) publication=publish ;;
         --recover) recovery=1 ;;
-        *) die 'start accepts 1-6 development slots, --publish and --recover' ;;
+        --review-specialist=*)
+          [[ -z $review_specialist ]] || die 'duplicate review specialist'
+          review_specialist=${flag#*=}
+          case $review_specialist in code-reviewer|silent-failure-hunter|pr-test-analyzer|type-design-analyzer|comment-analyzer) ;; *) die 'unknown or non-review-only PR Review Toolkit specialist' ;; esac
+          ;;
+        --native-sandbox) (( native_sandbox == 0 )) || die 'duplicate native sandbox option'; native_sandbox=1 ;;
+        --native-metrics) (( native_metrics == 0 )) || die 'duplicate native metrics option'; native_metrics=1 ;;
+        *) die 'invalid start argument; see appdev help' ;;
       esac
     done
+    if [[ $publication == publish && ( -n $review_specialist || $native_sandbox == 1 || $native_metrics == 1 ) ]]; then
+      die 'native capability pilots currently require local publication mode'
+    fi
     ;;
   test) [[ $# -ge 3 && $2 == -- ]] || die 'test requires -- COMMAND [ARG...]' ;;
   ack|recover) [[ $# -eq 1 ]] || die 'unexpected arguments' ;;
@@ -219,6 +230,10 @@ preflight() {
   [[ $version =~ ([0-9]+)\.([0-9]+)\.([0-9]+) ]] || die 'cannot parse Claude Code version'
   local major=${BASH_REMATCH[1]} minor=${BASH_REMATCH[2]} patch=${BASH_REMATCH[3]}
   (( 10#$major > 2 || (10#$major == 2 && (10#$minor > 1 || (10#$minor == 1 && 10#$patch >= 261))) )) || die 'update Claude Code to a current version (minimum 2.1.261)'
+  if [[ $mode == start && ${native_sandbox:-0} == 1 ]]; then
+    (( 10#$major > 2 || (10#$major == 2 && (10#$minor > 1 || (10#$minor == 1 && 10#$patch >= 285))) )) || die 'native sandbox pilot requires Claude Code 2.1.285 or later'
+    command -v bwrap >/dev/null && command -v socat >/dev/null || die 'native sandbox pilot requires bubblewrap (bwrap) and socat; inspect Claude sandbox diagnostics'
+  fi
   auth=$(claude auth status 2>/dev/null) || die 'Claude authentication failed; run claude auth login'
   if ! printf '%s' "$auth" | python3 -c 'import json,sys; d=json.load(sys.stdin); sys.exit(0 if d.get("loggedIn") is True and d.get("apiProvider") == "firstParty" and d.get("authMethod") in ("claude.ai","oauth_token") and (d.get("subscriptionType") in ("pro","max","ultra","team","enterprise") or (d.get("authMethod") == "oauth_token" and bool(__import__("os").environ.get("CLAUDE_CODE_OAUTH_TOKEN")))) else 1)' 2>/dev/null; then
     die 'subscription-style Claude authentication not verified; inspect claude auth status --text'
@@ -481,7 +496,7 @@ case "$mode" in
     # record and release the transition lock before expensive worktree reads.
     flock -u 8
     exec 8>&-
-    if ! python3 -B "$guard" configure "$run" "$script_dir/appdev" "$root" "$publication"; then
+    if ! python3 -B "$guard" configure "$run" "$script_dir/appdev" "$root" "$publication" "$review_specialist" "$native_sandbox" "$native_metrics"; then
       printf '%s\n' 'Inventory or configuration failed; Claude was not launched.' > "$run/startup.error"
       rm -f -- "$run/startup.pending"
       die 'could not prepare pinned guard and worktree inventory; inspect recovery'
@@ -528,6 +543,15 @@ case "$mode" in
       printf -- '- Before any new claim, read %s and reconcile existing dirty, locked or detached worktrees and previous runs; do not overwrite or duplicate work.\n' "$run/before.json"
       printf -- '- Guard: foreground subagents and shell calls only. Every local test runs as `%s test -- COMMAND` from its worktree, or as `cd WORKTREE_PATH && %s test -- COMMAND` with no other chaining; one test process is admitted at a time.\n' "$APPDEV_LAUNCHER" "$APPDEV_LAUNCHER"
       printf -- '- Model routing: every Agent/Task call passes an explicit model and a description starting `routine:` (haiku), `review:` (sonnet), `complex:` (sonnet) or `escalation:` (sonnet), then the specific task or reason. Check observed models with `%s agents`; report missing observations as unknown, and a mismatch or unavailable model as a blocker for affected new dispatches instead of repeated fallback.\n' "$APPDEV_LAUNCHER"
+      if [[ -n $review_specialist ]]; then
+        printf -- '- Native review pilot: for the first suitable prepared candidate before finalizing, dispatch the installed official `pr-review-toolkit:%s` agent directly via foreground Agent/Task (`subagent_type` exactly this name, `description` beginning `review:`, explicit `model: sonnet`). Give the exact SHA/diff and a read-only review task; do not invoke the toolkit fan-out command. Keep required independent general review, tests and scope. A specialist cannot replace a broader review it did not perform. If unavailable, denied, mismatched, or unobserved, report the pilot as blocked or unverified; never claim it ran or weaken the guards. No new agent after drain.\n' "$review_specialist"
+      fi
+      if (( native_sandbox )); then
+        printf -- '- Native sandbox pilot requested. Do not retry commands outside the sandbox or broaden filesystem/network policy. Report blocked work and actual evidence; configured settings are not proof of enforcement.\n'
+      fi
+      if (( native_metrics )); then
+        printf -- '- Native metrics pilot requested. Do not configure collectors, expose telemetry or add credentials. Report receipt as unverified unless independently confirmed by the operator.\n'
+      fi
       printf -- '- Before the terminal response run `%s checkpoint drained|finished|blocked NOTE`, with a concise note covering all worktrees, PRs/checks and recovery actions, then return the report without more tool calls. A checkpoint is not verified merges. Respect existing permissions and subscription limits.\n' "$APPDEV_LAUNCHER"
     } > "$brief" || die 'could not write the run brief'
     (( ${#goal} <= 4000 )) || die 'internal error: /goal text exceeds the 4000-character limit'

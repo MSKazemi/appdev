@@ -149,6 +149,47 @@ class GuardTests(unittest.TestCase):
         (self.run_dir / "drain.request").touch()
         self.assertTrue(self.denied("Workflow", script="fixture"))
 
+    def test_native_capability_pilots(self):
+        # The default adds no sandbox/telemetry policy or plugin activation.
+        self.assertNotIn("sandbox", self.settings)
+        self.assertNotIn("enabledPlugins", self.settings)
+        self.assertNotIn("OTEL_METRICS_EXPORTER", self.settings["env"])
+        role = "pr-review-toolkit:pr-test-analyzer"
+        args = {"subagent_type": role, "description": "review: fixture tests", "model": "sonnet"}
+        self.assertTrue(self.denied("Agent", **args))
+        for mode, specialist in (("publish", "code-reviewer"), ("local", "code-simplifier")):
+            with self.assertRaises(ValueError):
+                G.configure(self.run_dir, LAUNCHER, self.root, mode, specialist)
+        with self.assertRaises(ValueError):
+            G.configure(self.run_dir, LAUNCHER, self.root, "publish", native_metrics=True)
+        G.configure(self.run_dir, LAUNCHER, self.root, "local", "pr-test-analyzer", True, True)
+        settings = G.load(self.run_dir / "settings.json")
+        self.assertEqual(settings["sandbox"], {
+            "enabled": True, "failIfUnavailable": True, "allowUnsandboxedCommands": False,
+            "autoAllowBashIfSandboxed": False,
+            "network": {"allowedDomains": ["github.com", "api.github.com"]},
+        })
+        self.assertNotIn("enabledPlugins", settings)
+        self.assertEqual(settings["env"]["OTEL_METRICS_EXPORTER"], "otlp")
+        self.assertEqual(settings["env"]["OTEL_EXPORTER_OTLP_METRICS_ENDPOINT"],
+                         "http://127.0.0.1:4318/v1/metrics")
+        for key in ("OTEL_LOGS_EXPORTER", "OTEL_TRACES_EXPORTER"):
+            self.assertEqual(settings["env"][key], "none")
+        for key in ("OTEL_LOG_USER_PROMPTS", "OTEL_LOG_ASSISTANT_RESPONSES",
+                    "OTEL_LOG_TOOL_DETAILS", "OTEL_LOG_TOOL_CONTENT", "OTEL_LOG_RAW_API_BODIES"):
+            self.assertEqual(settings["env"][key], "0")
+        for tool in ("Agent", "Task"):
+            self.assertEqual(self.tool(tool, **args), {})
+            self.assertTrue(self.denied(tool, **dict(args, model="haiku")))
+            self.assertTrue(self.denied(tool, **dict(args, description="complex: wrong route")))
+            self.assertTrue(self.denied(tool, **dict(args, subagent_type="pr-review-toolkit:code-reviewer")))
+            self.assertTrue(self.denied(tool, **dict(args, run_in_background=True)))
+        self.assertTrue(self.denied("Bash", command="git status", dangerouslyDisableSandbox=True))
+        self.assertTrue(self.denied("Bash", command="git push origin main"))
+        self.assertFalse(self.denied("Bash", command="git status"))
+        (self.run_dir / "drain.request").touch()
+        self.assertTrue(self.denied("Agent", **args))
+
     def test_explicit_model_admission(self):
         self.assertEqual(self.settings["env"]["CLAUDE_CODE_SUBAGENT_MODEL"], "haiku")
         self.assertEqual(self.settings["env"]["CLAUDE_CODE_SUBAGENT_MODEL_FORCE"], "0")

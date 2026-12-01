@@ -5,6 +5,9 @@ Notable changes to AppDev. The project is an experimental alpha; versions follow
 ## [Unreleased]
 
 ### Added
+- Local-only native capability pilots: `--review-specialist=NAME` selects one installed official PR Review Toolkit reviewer through the foreground Sonnet route; `--native-sandbox` requests strict native Bash sandbox settings; `--native-metrics` requests native metrics-only OTLP on loopback. No plugin installation or collector deployment is automated. Status distinguishes requests from verified capability use. Offline tests cover flag parsing, generated settings, model/role/drain admission and fake-CLI shutdown; real acceptance remains open in #6.
+
+### Added
 - Read-only `appdev issues`, `--today` and `--watch` (also via `--repo PATH`) report bounded repository-wide GitHub issue counts and recent completed closures without starting Claude or creating run metadata. Closure reasons, sampling limits, local-day filtering and errors are explicit; issue closure does not establish verified integration or run attribution.
 
 ### Changed

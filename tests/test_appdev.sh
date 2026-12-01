@@ -215,6 +215,13 @@ git remote set-url origin https://github.com/example/test-app.git
 expect_fail bash "$appdev" start 0
 expect_fail bash "$appdev" start 7
 expect_fail bash "$appdev" start 2 extra
+expect_fail bash "$appdev" start 1 --review-specialist=code-simplifier
+expect_fail bash "$appdev" start 1 --review-specialist=code-reviewer --review-specialist=pr-test-analyzer
+expect_fail bash "$appdev" start 1 --publish --review-specialist=code-reviewer
+expect_fail bash "$appdev" start 1 --publish --native-sandbox
+expect_fail bash "$appdev" start 1 --publish --native-metrics
+expect_fail bash "$appdev" start 1 --native-metrics --native-metrics
+FAKE_VERSION=2.1.284 expect_fail bash "$appdev" start 1 --native-sandbox
 ANTHROPIC_API_KEY=fake expect_fail bash "$appdev" start
 [[ $(bash "$appdev" stop) == "No active appdev launcher; nothing to drain." ]]
 printf 'PASS read-only preflight, auth/version/provider/target guards and argument validation\n'
@@ -662,3 +669,36 @@ rc=0; wait "$pid" || rc=$?; pid=''
 [[ $rc != 0 && ! -e "$startup_run/drain.request.ready" ]]
 [[ $(bash "$appdev" --repo "$startup_target" status) == NOT_RUNNING*'Claude was not launched.'* ]]
 printf 'PASS stop during slow startup inventory cancels before Claude admission\n'
+# A separate fake-CLI pilot verifies the opt-in launch configuration; it
+# deliberately does not pretend to exercise bubblewrap or a real OTLP exporter.
+pilot_target="$work/native-pilot"
+mkdir -p "$pilot_target"
+git -C "$pilot_target" init -q
+git -C "$pilot_target" -c user.name=Test -c user.email=test@example.invalid commit -q --allow-empty -m initial
+git -C "$pilot_target" remote add origin https://github.com/example/test-app.git
+for executable in bwrap socat; do
+  printf '%s\n' '#!/usr/bin/env bash' 'exit 0' > "$work/fake/$executable"
+  chmod +x "$work/fake/$executable"
+done
+(cd "$pilot_target"; bash "$appdev" start 1 --review-specialist=pr-test-analyzer --native-sandbox --native-metrics) > "$work/native-pilot.log" 2>&1 & pid=$!
+state="$pilot_target/.git/appdev"
+pilot_run=$(wait_ready)
+python3 - "$pilot_run/settings.json" "$pilot_run/config.json" <<'PY'
+import json
+import sys
+settings = json.load(open(sys.argv[1]))
+config = json.load(open(sys.argv[2]))
+assert config["native_pilots"] == {"review_specialist": "pr-test-analyzer", "sandbox": True, "metrics": True}
+assert settings["sandbox"]["failIfUnavailable"] is True
+assert settings["sandbox"]["allowUnsandboxedCommands"] is False
+assert settings["env"]["OTEL_METRICS_EXPORTER"] == "otlp"
+assert settings["env"]["OTEL_EXPORTER_OTLP_METRICS_ENDPOINT"] == "http://127.0.0.1:4318/v1/metrics"
+assert settings["env"]["OTEL_LOGS_EXPORTER"] == "none"
+assert "enabledPlugins" not in settings
+PY
+grep -Fq 'pr-review-toolkit:pr-test-analyzer' "$pilot_run/brain-prompt.md"
+[[ $(bash "$appdev" --repo "$pilot_target" status) == *'Native pilot requests (not verified): review=pr-test-analyzer; sandbox=on; metrics=on'* ]]
+(cd "$pilot_target"; bash "$appdev" stop) >/dev/null
+wait "$pid"; pid=''
+[[ $(bash "$appdev" --repo "$pilot_target" status) == *'Outcome: CHECKPOINT_RECORDED'* ]]
+printf 'PASS local native pilot configuration and cooperative fake-CLI drain\n'

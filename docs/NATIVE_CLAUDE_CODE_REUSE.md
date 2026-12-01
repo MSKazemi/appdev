@@ -18,9 +18,34 @@ AppDev should remain a small policy and lifecycle layer. Reuse native execution,
 | `security-guidance` | Defer default activation | Upstream documents pattern checks plus additional LLM diff and SDK commit review. Verify billing, data flow and Stop hook behavior before enabling; no new API keys. |
 | Dynamic workflows, `/batch`, `/ship`, scheduled/background work, agent teams | Defer inside AppDev | Alternate dispatch, retries, PR writes, caps and shutdown behavior need separate acceptance. Native workflows support `claude -p`; explicit disable flag plus existing Workflow hook denial protects the current design in depth. |
 
+## Local-only native capability pilots
+
+The launcher now accepts the following independently selectable options on a disposable authorized target. They request native capabilities for one pinned run, do not edit the target's settings, and are rejected with `--publish`. The default path does not request these pilots. A configured request or offline fixture is not live acceptance; `appdev status` reports requests as unverified.
+
+```bash
+# Install only after reviewing the official plugin and its version/components.
+# If the official marketplace is not registered, add it with the native CLI:
+# claude plugin marketplace add anthropics/claude-plugins-official
+claude plugin install pr-review-toolkit@claude-plugins-official --scope local
+claude plugin list
+appdev start 1 --review-specialist=code-reviewer
+```
+
+Other admitted choices: `silent-failure-hunter`, `pr-test-analyzer`, `type-design-analyzer`, `comment-analyzer`. The Brain is instructed to make a direct namespaced Agent/Task call (e.g. `pr-review-toolkit:pr-test-analyzer`) with explicit Sonnet and the existing `review:` route. The guard admits only the selected namespaced specialist, not toolkit fan-out or `code-simplifier` (which can edit). This is an experimental targeted review, not a guaranteed invocation or a substitute for broader independent review. Inspect actual loaded agent name, requested/observed model, exact diff/head and evidence; record unavailable/denied/unknown as such. The guard is not a read-only filesystem boundary. Do not grant the reviewer write permission or let it publish.
+
+```bash
+# Use separate runs to isolate failure causes; no automatic installation.
+appdev start 1 --native-sandbox
+appdev start 1 --native-metrics
+```
+
+The sandbox pilot requires Claude Code 2.1.285+ and Linux `bwrap`/`socat` on PATH. It requests startup failure if sandbox dependencies are unavailable, no unsandboxed retries, no Bash auto-approval, and GitHub-only additional network allowlist (`github.com`, `api.github.com`). It adds no filesystem write paths or socket exceptions. Effective managed settings and existing restrictions can override the requests; external worktrees, Git credentials and dependency downloads may be blocked. Do not loosen a policy to finish a pilot. The metrics pilot requests native metrics-only OTLP HTTP/protobuf at `http://127.0.0.1:4318/v1/metrics`, no logs/traces/content, and no account UUID/repository labels. Supply a trusted local collector before launch and inspect inherited proxy/telemetry variables and effective managed settings; some identity attributes remain and managed settings may override the destination. The launcher does not verify reception or control the collector. No additional API credentials or inference are used by AppDev for these settings.
+
+For language-specific code intelligence, use the native plugin installer from the disposable target after installing the appropriate language-server binary. For example `claude plugin install pyright-lsp@claude-plugins-official --scope local` for Python. Use one relevant server rather than enabling every plugin. Verify the plugin scope, binary, actual diagnostics and resource use in the target. No LSP wrapper is needed. See [plugin installation](https://code.claude.com/docs/en/plugins/install) and [namespaced plugin agents](https://code.claude.com/docs/en/plugins/components).
+
 ## 1. Native metrics, not a second monitoring stack
 
-Start with the existing private AppDev logs for lifecycle evidence. For usage analysis, configure Claude Code's native OpenTelemetry exporter only for an authorized disposable target. The following example assumes a trusted local OTLP receiver listening on TCP 4318; it does not install or start one. Prefer the existing observability stack if available. Inspect inherited OTEL variables, managed settings and the collector configuration first; a configured managed destination can override a local one. No telemetry configuration is changed by AppDev itself.
+Start with the existing private AppDev logs for lifecycle evidence. For usage analysis, configure Claude Code's native OpenTelemetry exporter only for an authorized disposable target. The following example assumes a trusted local OTLP receiver listening on TCP 4318; it does not install or start one. Prefer the existing observability stack if available. Inspect inherited OTEL variables, managed settings and the collector configuration first; a configured managed destination can override a local one. Alternatively use the explicit `--native-metrics` local pilot above; ordinary runs do not set these telemetry variables.
 
 ```bash
 # From the disposable application checkout, using an existing appdev command.

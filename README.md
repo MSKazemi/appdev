@@ -205,6 +205,20 @@ What this means for operators:
 
 ### Reuse native Claude Code capabilities
 
+Local-only experimental pilot options use native Claude configuration and installed plugins, not a new execution framework:
+
+```bash
+# Run from a disposable authorized target, after reviewing the plugin.
+claude plugin install pr-review-toolkit@claude-plugins-official --scope local
+appdev start 1 --review-specialist=code-reviewer
+# Separate experiments; review prerequisites and effective managed settings first.
+appdev start 1 --native-sandbox
+appdev start 1 --native-metrics  # requires a trusted local OTLP receiver
+```
+
+The options request a selected official foreground Sonnet reviewer, the native Bash sandbox, or metrics-only native OpenTelemetry to loopback. They do not install extensions, provision a collector, change target settings, or prove effective enforcement/receipt. They are rejected with `--publish` until live acceptance. Keep required independent review and existing gates; use the native plugin CLI for language servers. See the guide below for limitations.
+
+
 Prefer native telemetry, language-server plugins, bundled skills and sandboxing over custom equivalents. See the [native capability reuse and compatibility guide](docs/NATIVE_CLAUDE_CODE_REUSE.md) for opt-in recipes, version constraints and acceptance gates. Dynamic workflows remain disabled inside AppDev because their separate scheduler, retry behavior and publication paths are not yet covered by the current foreground contract; the existing `Workflow` tool denial remains in place. Do not enable all official plugins by default.
 
 ## What happens

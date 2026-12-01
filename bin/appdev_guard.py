@@ -17,6 +17,35 @@ from appdev_routing import POLICY, admission_error
 INTERRUPTED = {"killed", "stopped", "cancelled", "canceled"}
 TERMINAL = INTERRUPTED | {"completed", "failed"}
 SPAWN = {"Agent", "Task"}
+REVIEW_SPECIALISTS = {"code-reviewer", "silent-failure-hunter", "pr-test-analyzer",
+                      "type-design-analyzer", "comment-analyzer"}
+TOOLKIT_PREFIX = "pr-review-toolkit:"
+NATIVE_METRICS_ENV = {
+    "CLAUDE_CODE_ENABLE_TELEMETRY": "1",
+    "OTEL_METRICS_EXPORTER": "otlp",
+    "OTEL_LOGS_EXPORTER": "none",
+    "OTEL_TRACES_EXPORTER": "none",
+    "CLAUDE_CODE_ENHANCED_TELEMETRY_BETA": "0",
+    "ENABLE_ENHANCED_TELEMETRY_BETA": "0",
+    "OTEL_EXPORTER_OTLP_ENDPOINT": "http://127.0.0.1:4318",
+    "OTEL_EXPORTER_OTLP_PROTOCOL": "http/protobuf",
+    "OTEL_EXPORTER_OTLP_METRICS_ENDPOINT": "http://127.0.0.1:4318/v1/metrics",
+    "OTEL_EXPORTER_OTLP_METRICS_PROTOCOL": "http/protobuf",
+    "OTEL_EXPORTER_OTLP_HEADERS": "",
+    "OTEL_EXPORTER_OTLP_METRICS_HEADERS": "",
+    "OTEL_METRIC_EXPORT_INTERVAL": "10000",
+    "OTEL_METRICS_INCLUDE_ACCOUNT_UUID": "false",
+    "OTEL_METRICS_INCLUDE_REPOSITORY": "false",
+    "OTEL_RESOURCE_INCLUDE_HOST": "0",
+    "OTEL_RESOURCE_ATTRIBUTES": "",
+    "OTEL_METRICS_INCLUDE_RESOURCE_ATTRIBUTES": "false",
+    "OTEL_LOG_USER_PROMPTS": "0",
+    "OTEL_LOG_ASSISTANT_RESPONSES": "0",
+    "OTEL_LOG_TOOL_DETAILS": "0",
+    "OTEL_LOG_TOOL_CONTENT": "0",
+    "OTEL_LOG_MANAGED_SETTINGS": "0",
+    "OTEL_LOG_RAW_API_BODIES": "0",
+}
 UNSUPPORTED = {"Workflow", "Monitor", "TeamCreate", "CronCreate", "ScheduleWakeup", "PowerShell"}
 RUNTIME_PROTOCOL = 1
 RUNTIME_FILES = (
@@ -148,13 +177,19 @@ def describe(rows):
             print("  " + repr(line))
 
 
-def configure(run, launcher, root, publication):
+def configure(run, launcher, root, publication, review_specialist="", native_sandbox=False, native_metrics=False):
+    if review_specialist and review_specialist not in REVIEW_SPECIALISTS:
+        raise ValueError("unsupported PR Review Toolkit specialist")
+    if publication != "local" and (review_specialist or native_sandbox or native_metrics):
+        raise ValueError("native capability pilots require local publication mode")
     before = inventory(root)
     if any("error" in row for row in before):
         raise ValueError("worktree inventory incomplete; inspect appdev recover")
     save(run / "before.json", {"worktrees": before})
     config = {"root": str(root), "publication": publication,
-              "routing_policy": POLICY, "invocation_evidence": 1}
+              "routing_policy": POLICY, "invocation_evidence": 1,
+              "native_pilots": {"review_specialist": review_specialist,
+                                "sandbox": native_sandbox, "metrics": native_metrics}}
     runtime = verify_runtime(run)
     if runtime is not None:
         if (launcher.resolve() != (run / "runtime/bin/appdev").resolve()
@@ -166,13 +201,25 @@ def configure(run, launcher, root, publication):
     command = shlex.join([sys.executable, "-B", str(Path(__file__).resolve()), "hook", str(run), str(launcher)])
     hooks = {event: [{"hooks": [{"type": "command", "command": command, "timeout": 15}]}]
              for event in ("SessionStart", "PreToolUse", "Stop")}
-    save(run / "settings.json", {"hooks": hooks, "disableWorkflows": True, "env": {
+    settings = {"hooks": hooks, "disableWorkflows": True, "env": {
         "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS": "1",
         "CLAUDE_CODE_DISABLE_WORKFLOWS": "1",
         "CLAUDE_CODE_DISABLE_AGENT_VIEW": "1",
         "CLAUDE_CODE_SUBAGENT_MODEL": "haiku",
         "CLAUDE_CODE_SUBAGENT_MODEL_FORCE": "0",
-    }})
+    }}
+    if native_sandbox:
+        # Request the upstream Bash sandbox without granting extra filesystem
+        # access or auto-approving commands. Managed policy still takes priority.
+        settings["sandbox"] = {
+            "enabled": True, "failIfUnavailable": True,
+            "allowUnsandboxedCommands": False, "autoAllowBashIfSandboxed": False,
+            "network": {"allowedDomains": ["github.com", "api.github.com"]},
+        }
+    if native_metrics:
+        # Native exporter, not a custom collector or a billing/quota API.
+        settings["env"].update(NATIVE_METRICS_ENV)
+    save(run / "settings.json", settings)
 
 
 def deny(reason):
@@ -408,6 +455,17 @@ def pretool(data, run, launcher):
         if reason:
             return deny(reason)
         # No allow decision or rewritten input: normal permissions still apply.
+    pilots = config.get("native_pilots", {})
+    if tool in SPAWN:
+        role = args.get("subagent_type")
+        if isinstance(role, str) and role.startswith(TOOLKIT_PREFIX):
+            selected = pilots.get("review_specialist") if isinstance(pilots, dict) else None
+            if (not local or not selected or role != TOOLKIT_PREFIX + selected
+                    or not str(args.get("description", "")).startswith("review:")
+                    or args.get("model") != "sonnet"):
+                return deny("PR Review Toolkit: only the explicitly selected local pilot specialist is admitted, with review: and model=sonnet")
+    if tool == "Bash" and pilots.get("sandbox") and args.get("dangerouslyDisableSandbox"):
+        return deny("Native sandbox pilot: no unsandboxed retry")
     if local and tool.startswith("mcp__"):
         return deny("Local-only run: use native read-only Git/GitHub CLI operations, not MCP tools")
     if tool != "Bash":
@@ -652,7 +710,12 @@ def main():
             print("appdev runtime: " + str(exc), file=sys.stderr)
             return 2
     elif action == "configure":
-        configure(run, Path(argv[1]), Path(argv[2]), argv[3])
+        if len(argv) == 4:
+            configure(run, Path(argv[1]), Path(argv[2]), argv[3])
+        elif len(argv) == 7 and all(v in {"0", "1"} for v in argv[5:]):
+            configure(run, Path(argv[1]), Path(argv[2]), argv[3], argv[4], argv[5] == "1", argv[6] == "1")
+        else:
+            sys.exit("invalid native pilot configuration")
     elif action == "hook":
         try:
             data = json.load(sys.stdin)
@@ -704,6 +767,11 @@ def main():
             print("Runtime snapshot: missing, incompatible, or changed; inspect recovery")
         if config:
             print("Publication: " + config["publication"])
+            pilots = config.get("native_pilots", {})
+            if any(pilots.values()):
+                print("Native pilot requests (not verified): review=" + (pilots.get("review_specialist") or "off")
+                      + "; sandbox=" + ("on" if pilots.get("sandbox") else "off")
+                      + "; metrics=" + ("on" if pilots.get("metrics") else "off"))
             print("Guard: " + ("startup observed" if (run / "guard.ready").exists() else "not observed"))
             print("Model routing policy: " + ("explicit-v1 (Haiku routine; Sonnet review/complex/escalation)"
                   if config.get("routing_policy") == POLICY else "legacy or unknown"))
