@@ -4,6 +4,12 @@ Notable changes to AppDev. The project is an experimental alpha; versions follow
 
 ## [Unreleased]
 
+### Changed
+- Explicitly disable Claude Code dynamic workflows at session startup and in the pinned session settings, in addition to the existing `Workflow` tool guard. Their separate concurrency, retries and recovery contract have not been accepted for unattended AppDev runs. Offline regressions cover the environment flag, generated settings and local/publish/drain tool admission.
+
+### Documentation
+- Add a native Claude Code capability reuse guide covering metrics-only OpenTelemetry, sandboxing, language servers, official specialist reviewers and workflow migration gates. Optional capabilities are not automatically installed or enabled.
+
 ## [0.3.2-alpha] - 2026-12-01
 
 ### Fixed

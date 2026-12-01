@@ -28,6 +28,7 @@ printf '%s\n' "$@" > "$APPDEV_DRAIN_FILE.args"
 [[ "$CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS" == "$((APPDEV_MAX_DEVELOPERS+2))" ]]
 [[ "$CLAUDE_CODE_SUBAGENT_MODEL" == haiku && "$CLAUDE_CODE_SUBAGENT_MODEL_FORCE" == 0 ]]
 [[ "$CLAUDE_CODE_DISABLE_BACKGROUND_TASKS" == 1 && "$CLAUDE_CODE_DISABLE_AGENT_VIEW" == 1 ]]
+[[ "$CLAUDE_CODE_DISABLE_WORKFLOWS" == 1 ]]
 settings=''
 while [[ $# -gt 0 ]]; do
   if [[ $1 == --settings ]]; then settings=$2; break; fi
@@ -139,7 +140,7 @@ install="$work/install version"
 mkdir -p "$install/bin"
 cp "$base"/bin/appdev* "$install/bin/"
 cp "$base/AUTONOMOUS_DEVELOPMENT_MASTER_PROMPT.md" "$install/"
-bash "$install/bin/appdev" start 3 > "$work/first.log" 2>&1 & pid=$!
+CLAUDE_CODE_DISABLE_WORKFLOWS=0 bash "$install/bin/appdev" start 3 > "$work/first.log" 2>&1 & pid=$!
 run1=$(wait_ready)
 [[ -s "$run1/runtime.json" ]]
 cmp "$install/bin/appdev" "$run1/runtime/bin/appdev"

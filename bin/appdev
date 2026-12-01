@@ -399,6 +399,9 @@ case "$mode" in
     export APPDEV_LAUNCHER="$script_dir/appdev"
     export APPDEV_PUBLICATION_MODE="$publication"
     export CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1
+    # Dynamic workflows have a separate agent lifecycle and concurrency cap.
+    # Keep the existing foreground dispatch and drain contract until validated.
+    export CLAUDE_CODE_DISABLE_WORKFLOWS=1
     export CLAUDE_CODE_DISABLE_AGENT_VIEW=1
     # Request optional observation events on supporting Claude Code versions.
     export CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS=1

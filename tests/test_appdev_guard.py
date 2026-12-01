@@ -137,6 +137,18 @@ class GuardTests(unittest.TestCase):
                         "cat <<'A' <<EOF\nx\nA\n$(git push)\nEOF"):
             self.assertTrue(self.denied("Bash", command=command), command)
 
+    def test_dynamic_workflow_hold(self):
+        # A Workflow call is not a foreground Agent/Task invocation and must
+        # not evade model admission, concurrency or cooperative drain.
+        for mode in ("local", "publish"):
+            G.configure(self.run_dir, LAUNCHER, self.root, mode)
+            settings = G.load(self.run_dir / "settings.json")
+            self.assertIs(settings["disableWorkflows"], True)
+            self.assertEqual(settings["env"]["CLAUDE_CODE_DISABLE_WORKFLOWS"], "1")
+            self.assertTrue(self.denied("Workflow", script="fixture"))
+        (self.run_dir / "drain.request").touch()
+        self.assertTrue(self.denied("Workflow", script="fixture"))
+
     def test_explicit_model_admission(self):
         self.assertEqual(self.settings["env"]["CLAUDE_CODE_SUBAGENT_MODEL"], "haiku")
         self.assertEqual(self.settings["env"]["CLAUDE_CODE_SUBAGENT_MODEL_FORCE"], "0")

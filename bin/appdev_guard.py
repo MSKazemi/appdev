@@ -166,8 +166,9 @@ def configure(run, launcher, root, publication):
     command = shlex.join([sys.executable, "-B", str(Path(__file__).resolve()), "hook", str(run), str(launcher)])
     hooks = {event: [{"hooks": [{"type": "command", "command": command, "timeout": 15}]}]
              for event in ("SessionStart", "PreToolUse", "Stop")}
-    save(run / "settings.json", {"hooks": hooks, "env": {
+    save(run / "settings.json", {"hooks": hooks, "disableWorkflows": True, "env": {
         "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS": "1",
+        "CLAUDE_CODE_DISABLE_WORKFLOWS": "1",
         "CLAUDE_CODE_DISABLE_AGENT_VIEW": "1",
         "CLAUDE_CODE_SUBAGENT_MODEL": "haiku",
         "CLAUDE_CODE_SUBAGENT_MODEL_FORCE": "0",

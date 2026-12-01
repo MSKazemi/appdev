@@ -174,7 +174,7 @@ alias appdev="$HOME/projects/appdev/bin/appdev"
 # Then: appdev start 3; appdev status; appdev stop
 ```
 
-The launcher runs Claude in print mode with /goal and streaming JSON output. The `/goal` text holds only the completion condition for the run's publication mode (Claude Code limits it to 4000 characters); run-specific details such as the launcher and drain-marker paths are appended to the master prompt as a "This run" section in the private `brain-prompt.md`. Output is rendered by a standard-library monitor into readable activity; raw events are retained privately as described above. It explicitly disables experimental teams, forks, nested agents, advisor and native background tasks/agent view via environment flags and session settings, sets Haiku as the non-forced default subagent model, and sets the native Agent-tool cap to developer slots + 2. The cap is not a universal process limit. Verify effective settings, real model selection and actual limits. Use scoped CLI tools and native foreground subagents, not a permanent team for every role. Actual foreground parallelism depends on Claude Code. Three slots is a proposed starting limit; reduce it on constrained hosts and increase only after measurement (the launcher accepts 1-6). Full experimental team mode is an optional separate workflow, not required by this launcher.
+The launcher runs Claude in print mode with /goal and streaming JSON output. The `/goal` text holds only the completion condition for the run's publication mode (Claude Code limits it to 4000 characters); run-specific details such as the launcher and drain-marker paths are appended to the master prompt as a "This run" section in the private `brain-prompt.md`. Output is rendered by a standard-library monitor into readable activity; raw events are retained privately as described above. It explicitly disables experimental teams, forks, nested agents, advisor, dynamic workflows and native background tasks/agent view via environment flags and session settings, sets Haiku as the non-forced default subagent model, and sets the native Agent-tool cap to developer slots + 2. The cap is not a universal process limit. Verify effective settings, real model selection and actual limits. Use scoped CLI tools and native foreground subagents, not a permanent team for every role. Actual foreground parallelism depends on Claude Code. Three slots is a proposed starting limit; reduce it on constrained hosts and increase only after measurement (the launcher accepts 1-6). Full experimental team mode is an optional separate workflow, not required by this launcher.
 
 ### Session isolation
 
@@ -186,6 +186,10 @@ What this means for operators:
 - Git-level hooks, such as commit identity or attribution checks in your Git configuration, still run on every commit because they belong to Git, not Claude Code.
 - Commit and PR attribution follows Claude Code's default unless the target's project or local settings set it, for example `"attribution": {"commit": "", "pr": ""}`. An instruction in your user-level `CLAUDE.md` no longer reaches the session.
 - Reasoning effort is set explicitly: `APPDEV_EFFORT=low|medium|high|xhigh|max` (default `high`) before `appdev start`.
+
+### Reuse native Claude Code capabilities
+
+Prefer native telemetry, language-server plugins, bundled skills and sandboxing over custom equivalents. See the [native capability reuse and compatibility guide](docs/NATIVE_CLAUDE_CODE_REUSE.md) for opt-in recipes, version constraints and acceptance gates. Dynamic workflows remain disabled inside AppDev because their separate scheduler, retry behavior and publication paths are not yet covered by the current foreground contract; the existing `Workflow` tool denial remains in place. Do not enable all official plugins by default.
 
 ## What happens
 
