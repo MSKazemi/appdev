@@ -630,8 +630,36 @@ expect_fail bash "$appdev" issues --unknown
 expect_fail bash "$appdev" issues --watch --follow
 expect_fail bash "$appdev" issues --today --today
 expect_fail bash "$appdev" --repo "$work/nonexistent" issues
-issue_snapshot=$(TZ=UTC timeout --preserve-status -s INT 3s bash "$appdev" issues --watch --today)
-[[ $issue_snapshot == *'Completed today (sample):'*'#10'* ]]
+# Interrupt the viewer only after its first complete snapshot is visible.
+# A fixed short timeout can interrupt slow CI before the fake queries finish.
+python3 - "$appdev" <<'PY'
+import os
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+with tempfile.TemporaryFile() as output:
+    proc = subprocess.Popen(["bash", sys.argv[1], "issues", "--watch", "--today"],
+                            env=dict(os.environ, TZ="UTC"), stdout=output, start_new_session=True)
+    try:
+        deadline = time.monotonic() + 30
+        while time.monotonic() < deadline:
+            data = os.pread(output.fileno(), 65536, 0)
+            if b"See appdev status --github" in data:
+                break
+            assert proc.poll() is None, "issue viewer exited before its first snapshot"
+            time.sleep(0.05)
+        else:
+            raise AssertionError("issue viewer did not render a snapshot")
+        assert b"Completed today (sample):" in data and b"#10 " in data
+        os.killpg(proc.pid, signal.SIGINT)
+        assert proc.wait(timeout=10) == 0
+    finally:
+        if proc.poll() is None:
+            os.killpg(proc.pid, signal.SIGKILL)
+            proc.wait()
+PY
 [[ ! -e "$state" ]]
 printf 'PASS read-only issue snapshots, closure reasons, local-day filter, cap, watch and failure handling\n'
 FAKE_CLAUDE_AUTH_FAIL=1 expect_fail bash "$appdev" start
