@@ -204,11 +204,68 @@ def shell_payload(tokens):
     return "" if script else None
 
 
+HEREDOC = re.compile(r"(?<!<)<<(?!<)(-?)[ \t]*(?:'([A-Za-z_][A-Za-z0-9_]*)'|\"([A-Za-z_][A-Za-z0-9_]*)\"|\\([A-Za-z_][A-Za-z0-9_]*)|[A-Za-z_])")
+# A body is only data when its reader cannot run it: shells, eval/source and
+# remote shells execute it, and a pipe may feed it to one of those.
+HEREDOC_EXECUTORS = re.compile(r"(?:^|[\s;&|(])(?:\S*/)?(?:sh|bash|dash|zsh|ksh|eval|source|\.|ssh|xargs|exec)(?:\s|$)|\|")
+
+
+def _heredocs(line):
+    """Return [(delimiter, dash)] for the heredocs of one line, or None when the
+    line must be analysed as written (unquoted delimiter, operator in quotes)."""
+    quote, i, found = None, 0, []
+    while i < len(line):
+        c = line[i]
+        if c == "\\" and quote != "'":
+            i += 2
+            continue
+        if quote:
+            quote = None if c == quote else quote
+        elif c in "'\"":
+            quote = c
+        elif c == "<":
+            match = HEREDOC.match(line, i) if line.startswith("<<", i) else None
+            if match:
+                delimiter = match.group(2) or match.group(3) or match.group(4)
+                if delimiter is None:
+                    return None  # unquoted: the shell expands $(...) in the body
+                found.append((delimiter, match.group(1) == "-"))
+                i = match.end()
+                continue
+        i += 1
+    return None if quote else found
+
+
+def strip_heredocs(command):
+    """Drop the bodies of quoted heredocs (<<'EOF'), which are literal text for
+    programs like python3, cat or git commit -F -. Anything that cannot be
+    proven to be such a body is left in place and classified as shell."""
+    lines, out, i = command.split("\n"), [], 0
+    while i < len(lines):
+        line = lines[i]
+        out.append(line)
+        i += 1
+        delimiters = _heredocs(line) if "<<" in line else None
+        if not delimiters or HEREDOC_EXECUTORS.search(line):
+            continue
+        end = i
+        for delimiter, dash in delimiters:
+            while end < len(lines) and (lines[end].lstrip("\t") if dash else lines[end]) != delimiter:
+                end += 1
+            if end >= len(lines):
+                break  # unterminated: keep the body so it fails closed
+            end += 1
+        else:
+            i = end
+    return "\n".join(out)
+
+
 def shell_segments(command, depth=0):
     """Split a command into argv segments, including nested shell -c scripts
     and command substitutions. Raises ValueError when it cannot classify."""
     if depth > MAX_SHELL_DEPTH:
         raise ValueError("nested shell depth exceeded")
+    command = strip_heredocs(command)
     parts = []
     for part in _segments(command):
         parts.extend(expand_argv(part, depth))
@@ -363,8 +420,11 @@ def pretool(data, run, launcher):
         return deny("Use a simple, parseable foreground command, without shell background jobs")
     # The supported wrapper invocation is deliberately a single argv command,
     # optionally preceded by `cd PLAIN_PATH &&` to enter the intended worktree.
-    entry = CD_PREFIX.match(command)
-    wrapper = command[entry.end():] if entry else command
+    # Heredoc bodies are data; strip once here (never twice: a second pass over
+    # already-stripped text could swallow a real command as a "body").
+    plain = strip_heredocs(command)
+    entry = CD_PREFIX.match(plain)
+    wrapper = plain[entry.end():] if entry else plain
     top = _segments(wrapper)
     wrapped = (len(top) == 1 and len(top[0]) > 3 and top[0][:3] == [str(launcher), "test", "--"]
                and not any(c in wrapper for c in ";&|<>\n`$") )

@@ -4,6 +4,11 @@ Notable changes to AppDev. The project is an experimental alpha; versions follow
 
 ## [Unreleased]
 
+## [0.3.2-alpha] - 2026-12-01
+
+### Fixed
+- The guard no longer denies a worker's quoted heredoc (`python3 - <<'EOF' ... EOF`, `cat > file <<'EOF'`, `git commit -F - <<'EOF'`) because its body holds an apostrophe or an `&`. A live run on a real repository showed workers writing Python through heredocs and being refused with "Use a simple, parseable foreground command". The body of a quoted heredoc is now treated as data, so a note or commit message that merely mentions a publish or test command is also allowed. Only the body is data: a heredoc read by a shell (`bash`, `sh`, `eval`, `source`, `ssh`, `xargs`), a heredoc on a line with a pipe, an unquoted delimiter (whose body the shell expands), an operator inside quotes and an unterminated body are still classified as before, and every command outside the body still is.
+
 ## [0.3.1-alpha] - 2026-11-30
 
 ### Testing
@@ -75,7 +80,8 @@ First tagged alpha. It also includes all earlier launcher, guard, monitor and do
 - Cite the Agent SDK run_id ordering contract at both comparisons in the monitor and agent registry.
 - README notes that `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS` does not cover MCP tasks, so in publish mode a background MCP task can outlive a graceful drain.
 
-[Unreleased]: https://github.com/MSKazemi/appdev/compare/v0.3.1-alpha...HEAD
+[Unreleased]: https://github.com/MSKazemi/appdev/compare/v0.3.2-alpha...HEAD
+[0.3.2-alpha]: https://github.com/MSKazemi/appdev/compare/v0.3.1-alpha...v0.3.2-alpha
 [0.3.1-alpha]: https://github.com/MSKazemi/appdev/compare/v0.3.0-alpha...v0.3.1-alpha
 [0.3.0-alpha]: https://github.com/MSKazemi/appdev/compare/v0.2.0-alpha...v0.3.0-alpha
 [0.2.0-alpha]: https://github.com/MSKazemi/appdev/compare/v0.1.0-alpha...v0.2.0-alpha

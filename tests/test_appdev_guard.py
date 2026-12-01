@@ -106,6 +106,37 @@ class GuardTests(unittest.TestCase):
                         "cd x && " + prefix + "bash -c 'git push'", "cd x && cd y && " + prefix + "pytest"):
             self.assertTrue(self.denied("Bash", command=command), command)
 
+    def test_quoted_heredoc_body_is_data(self):
+        # A quoted heredoc body is literal text for its program (source code, a note,
+        # a commit message). Apostrophes, ampersands and command words inside it must
+        # not be parsed as shell; observed live when workers wrote Python through them.
+        for command in ("cd /tmp/wt; python3 - <<'EOF'\np='t.py'\ns=s.replace('''x''','''don't''')\nEOF",
+                        "python3 - <<'EOF'\nif a & b:\n    print(\"it's\")\nEOF",
+                        "cat > /tmp/f.py <<'EOF'\n# don't\nEOF",
+                        "cat > notes.md <<'EOF'\nRun git push origin main later\nEOF",
+                        "git commit -F - <<'EOF'\nfix: do not git push or run pytest\nEOF",
+                        "cat <<-'EOF'\n\tit's\n\tEOF",
+                        'cat <<"EOF"\nit\'s\nEOF',
+                        "cat <<\\EOF\nit's & more\nEOF"):
+            self.assertFalse(self.denied("Bash", command=command), command)
+        # Only the body is data. A shell body, a pipe into a shell, an unquoted body
+        # (which the shell expands), an unterminated body and anything outside the
+        # body are still classified.
+        for command in ("bash <<'EOF'\ngit push origin main\nEOF",
+                        "sh - <<'EOF'\ngit push\nEOF",
+                        "cat <<'EOF' | bash\ngit push origin main\nEOF",
+                        "ssh host <<'EOF'\ngit push\nEOF",
+                        "python3 - <<EOF\n$(git push origin main)\nEOF",
+                        "cat <<EOF\n`git push`\nEOF",
+                        "echo \"<<'EOF'\"\ngit push origin main\nEOF",
+                        "python3 - <<'EOF'\ndon't\n",
+                        "python3 - <<'EOF'\nx\nEOF && git push origin main",
+                        "python3 - <<'EOF'\nprint(1)\nEOF\ngit push origin main",
+                        "python3 - <<'EOF'\nprint(1)\nEOF\npytest tests",
+                        "git push origin main; python3 - <<'EOF'\nx\nEOF",
+                        "cat <<'A' <<EOF\nx\nA\n$(git push)\nEOF"):
+            self.assertTrue(self.denied("Bash", command=command), command)
+
     def test_explicit_model_admission(self):
         self.assertEqual(self.settings["env"]["CLAUDE_CODE_SUBAGENT_MODEL"], "haiku")
         self.assertEqual(self.settings["env"]["CLAUDE_CODE_SUBAGENT_MODEL_FORCE"], "0")
