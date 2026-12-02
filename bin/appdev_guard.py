@@ -177,7 +177,10 @@ def describe(rows):
             print("  " + repr(line))
 
 
-def configure(run, launcher, root, publication, review_specialist="", native_sandbox=False, native_metrics=False):
+def configure(run, launcher, root, publication, review_specialist="", native_sandbox=False, native_metrics=False,
+              allow_opus=False, issues=""):
+    if issues and not re.fullmatch(r"[1-9][0-9]*(,[1-9][0-9]*)*", issues):
+        raise ValueError("invalid issue scope")
     if review_specialist and review_specialist not in REVIEW_SPECIALISTS:
         raise ValueError("unsupported PR Review Toolkit specialist")
     if publication != "local" and (review_specialist or native_sandbox or native_metrics):
@@ -188,6 +191,7 @@ def configure(run, launcher, root, publication, review_specialist="", native_san
     save(run / "before.json", {"worktrees": before})
     config = {"root": str(root), "publication": publication,
               "routing_policy": POLICY, "invocation_evidence": 1,
+              "allow_opus": allow_opus, "issues": [int(n) for n in issues.split(",") if n],
               "native_pilots": {"review_specialist": review_specialist,
                                 "sandbox": native_sandbox, "metrics": native_metrics}}
     runtime = verify_runtime(run)
@@ -398,7 +402,7 @@ def recognized_test(tokens):
     n = names(tokens)
     if not n:
         return False
-    if n[0] in {"grep", "rg", "cat", "sed", "head", "tail", "echo", "printf", "git"}:
+    if n[0] in {"grep", "rg", "cat", "sed", "head", "tail", "echo", "printf", "git", "pgrep"}:
         return False
     if any(x in {"pytest", "py.test", "unittest", "tox", "nox", "ctest", "jest", "vitest", "rspec"} for x in n):
         return True
@@ -451,7 +455,7 @@ def pretool(data, run, launcher):
     if tool in SPAWN and config.get("routing_policy") == POLICY:
         # Only newly configured runs opt in; updating the launcher while an
         # older Brain is working must not change its dispatch contract.
-        reason = admission_error(args)
+        reason = admission_error(args, config.get("allow_opus") is True)
         if reason:
             return deny(reason)
         # No allow decision or rewritten input: normal permissions still apply.
@@ -507,6 +511,10 @@ def pretool(data, run, launcher):
             return deny("Use a CI status snapshot; before drain, a foreground timeout 60s gh ... watch is permitted. During drain record pending CI instead of waiting.")
         if detached_command(part):
             return deny("Do not launch separate sessions or detached jobs")
+        if part[:3] == [str(launcher), "test", "--"]:
+            return deny("The test wrapper must be the whole command, optionally after one `cd PLAIN_PATH &&`: "
+                        "no pipes, redirections, variables, other commands or file edits around it. "
+                        "Run those as separate calls.")
         if recognized_test(part):
             return deny(f"Run tests via {shlex.quote(str(launcher))} test -- <command> in the intended worktree")
         if local and remote_write(part):
@@ -712,10 +720,11 @@ def main():
     elif action == "configure":
         if len(argv) == 4:
             configure(run, Path(argv[1]), Path(argv[2]), argv[3])
-        elif len(argv) == 7 and all(v in {"0", "1"} for v in argv[5:]):
-            configure(run, Path(argv[1]), Path(argv[2]), argv[3], argv[4], argv[5] == "1", argv[6] == "1")
+        elif len(argv) == 9 and all(v in {"0", "1"} for v in argv[5:8]):
+            configure(run, Path(argv[1]), Path(argv[2]), argv[3], argv[4], argv[5] == "1", argv[6] == "1",
+                      argv[7] == "1", argv[8])
         else:
-            sys.exit("invalid native pilot configuration")
+            sys.exit("invalid run configuration")
     elif action == "hook":
         try:
             data = json.load(sys.stdin)
@@ -774,7 +783,10 @@ def main():
                       + "; metrics=" + ("on" if pilots.get("metrics") else "off"))
             print("Guard: " + ("startup observed" if (run / "guard.ready").exists() else "not observed"))
             print("Model routing policy: " + ("explicit-v1 (Haiku routine; Sonnet review/complex/escalation)"
-                  if config.get("routing_policy") == POLICY else "legacy or unknown"))
+                  if config.get("routing_policy") == POLICY else "legacy or unknown")
+                  + ("; Opus critical enabled" if config.get("allow_opus") else ""))
+            if config.get("issues"):
+                print("Issue scope: " + ", ".join(f"#{n}" for n in config["issues"]))
         if (run / "drain.request").exists():
             print("Drain: " + ("ACKNOWLEDGED" if (run / "drain.ack").exists() else "OBSERVED_BY_HOOK" if (run / "drain.observed").exists() else "REQUESTED; not acknowledged"))
         result = load(run / "outcome.json")

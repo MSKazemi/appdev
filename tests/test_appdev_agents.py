@@ -120,6 +120,21 @@ class RegistryTests(unittest.TestCase):
         self.assertEqual(self.r.data["brain"]["state"], "ACTIVE")
         self.assertNotIn("PRIVATE_", json.dumps(self.r.data))
 
+    def test_shell_heartbeat_is_not_a_new_invocation(self):
+        self.emit(assistant(None, "sonnet", tool("a", "Agent", description="Implement", model="haiku")))
+        self.emit(assistant("a", "haiku", tool("bash-a", "Bash", command="PRIVATE_COMMAND")))
+        self.emit(assistant(None, "sonnet", tool("bash-brain", "Bash", command="PRIVATE_COMMAND")))
+        for key in ("bash-a", "bash-brain"):
+            beat = {"type": "tool_progress", "tool_use_id": key + "-heartbeat-0", "tool_name": "Bash",
+                    "parent_tool_use_id": key, "heartbeat": True}
+            self.emit(beat)
+        self.assertEqual(list(self.calls()), ["a"])
+        self.assertEqual(self.r.data["brain"]["state"], "ACTIVE")
+        self.assertEqual(self.r.data["brain"]["last"], self.now)
+        self.emit(result("bash-brain"))
+        self.emit(beat)
+        self.assertEqual(list(self.calls()), ["a"])
+
     def test_tasks_join_only_by_id_and_resumed_runs(self):
         self.emit(assistant(None, "sonnet", tool("a", "Agent", description="Same")))
         self.emit(task("task_started", "t", run_id="01", task_type="local_agent", description="Same"))

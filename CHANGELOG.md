@@ -5,12 +5,20 @@ Notable changes to AppDev. The project is an experimental alpha; versions follow
 ## [Unreleased]
 
 ### Added
+- `appdev start --issues=N[,N...]` limits a run's goal and instructions to the listed issues, for any target repository.
+- `appdev start --allow-opus` opts one run into a `critical:` dispatch class with `model: opus`. It stays off by default; the guard rejects it otherwise.
 - Local-only native capability pilots: `--review-specialist=NAME` selects one installed official PR Review Toolkit reviewer through the foreground Sonnet route; `--native-sandbox` requests strict native Bash sandbox settings; `--native-metrics` requests native metrics-only OTLP on loopback. No plugin installation or collector deployment is automated. Status distinguishes requests from verified capability use. Offline tests cover flag parsing, generated settings, model/role/drain admission and fake-CLI shutdown; real acceptance remains open in #6.
 
 ### Added
 - Read-only `appdev issues`, `--today` and `--watch` (also via `--repo PATH`) report bounded repository-wide GitHub issue counts and recent completed closures without starting Claude or creating run metadata. Closure reasons, sampling limits, local-day filtering and errors are explicit; issue closure does not establish verified integration or run attribution.
 
+### Fixed
+- Heartbeats from a long shell command no longer create phantom agent invocations with an unknown model; they now refresh the Brain or worker running the command. A live run showed six such entries beside 14 real dispatches.
+- A denied test wrapper call now says the wrapper must be the whole command, instead of asking to use the wrapper that was already used. `pgrep` is no longer classified as a test run.
+
 ### Changed
+- Worker and run instructions spell out the wrapper form, short plain shell calls under worktree isolation, and worktree file paths. Routing guidance names lookups, inventories, check runs and commit chores as `routine:` (Haiku) work. The effect on cost and errors is not yet measured.
+- The completion condition states that a final report naming each issue or shared-blocker group is enough evidence, and that a permission denial is a blocker. Live runs on a large backlog had repeatedly resumed a finished, blocked session while the goal evaluator asked for per-issue files the session could not write.
 - Explicitly disable Claude Code dynamic workflows at session startup and in the pinned session settings, in addition to the existing `Workflow` tool guard. Their separate concurrency, retries and recovery contract have not been accepted for unattended AppDev runs. Offline regressions cover the environment flag, generated settings and local/publish/drain tool admission.
 
 ### Documentation

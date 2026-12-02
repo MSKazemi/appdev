@@ -84,6 +84,15 @@ From another terminal in the same application checkout or one of its linked work
 ~/projects/appdev/bin/appdev stop
 ```
 
+### Scoped runs and bigger models
+
+```bash
+appdev start 2 --issues=12,15          # work only these issues
+appdev start 2 --issues=12 --allow-opus  # also permit rare Opus escalation
+```
+
+Scoped runs suit a large backlog where most items need people, hardware or approval. Routing stays Haiku first, then Sonnet. `--allow-opus` additionally admits `critical:` dispatches with `model: opus` for that run only; it uses more of your subscription quota. Scope is an instruction to the Brain, not a guard-enforced restriction.
+
 ### Monitor activity
 
 The default terminal display is now a concise timestamped activity feed. From another terminal in the same application checkout:

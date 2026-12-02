@@ -211,6 +211,31 @@ class GuardTests(unittest.TestCase):
         (self.run_dir / "drain.request").touch()
         self.assertTrue(self.denied("Agent", description="routine: small fix", model="haiku"))
 
+    def test_opus_and_issue_scope_are_opt_in(self):
+        args = {"description": "critical: sonnet attempt failed", "model": "opus", "prompt": "test"}
+        self.assertTrue(self.denied("Agent", **args))
+        G.configure(self.run_dir, LAUNCHER, self.root, "local", allow_opus=True, issues="12,15")
+        self.assertEqual(G.load(self.run_dir / "config.json")["issues"], [12, 15])
+        self.assertEqual(self.tool("Agent", **args), {})  # never auto-approve
+        for change in ({"model": "sonnet"}, {"model": None}, {"description": "critical:"},
+                       {"description": "routine: small fix"}, {"description": "review: diff"}):
+            self.assertTrue(self.denied("Agent", **dict(args, **change)), change)
+        (self.run_dir / "drain.request").touch()
+        self.assertTrue(self.denied("Agent", **args))
+        with self.assertRaises(ValueError):
+            G.configure(self.run_dir, LAUNCHER, self.root, "local", issues="12;rm")
+
+    def test_wrapper_denial_explains_and_process_lookup_is_not_a_test(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            run = Path(tmp)
+            (run / "config.json").write_text(json.dumps({"publication": "local"}))
+            launcher = run / "appdev"
+            def bash(command):
+                return G.pretool({"tool_name": "Bash", "tool_input": {"command": command}}, run, launcher)
+            reason = bash(f"{launcher} test -- pytest -q 2>&1 | tail -5")["hookSpecificOutput"]["permissionDecisionReason"]
+            self.assertIn("whole command", reason)
+            self.assertEqual(bash("pgrep -fc pytest"), {})
+
     def test_drain_gate(self):
         self.hook("SessionStart")
         self.assertFalse(self.denied("Agent", prompt="Implement", description="routine: small fix", model="haiku"))
