@@ -5,6 +5,7 @@ Notable changes to AppDev. The project is an experimental alpha; versions follow
 ## [Unreleased]
 
 ### Added
+- `appdev start --unattended` runs without waiting for a person (blocked items are recorded and skipped, 8-hour default limit, system sleep held off where permitted), and `--hours=N` drains any run through the session guard after a time limit. Target review and publication policy is unchanged. Not yet exercised in a live run.
 - `appdev dashboard [--watch] [--github]` writes a private, self-contained HTML overview of the current run: items needing attention, issue stages, workers, usage estimate, unmerged local branches and the final report. No server or new dependency.
 - `appdev start --issues=N[,N...]` limits a run's goal and instructions to the listed issues, for any target repository.
 - `appdev start --allow-opus` opts one run into a `critical:` dispatch class with `model: opus`. It stays off by default; the guard rejects it otherwise.

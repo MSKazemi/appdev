@@ -236,6 +236,19 @@ class GuardTests(unittest.TestCase):
             self.assertIn("whole command", reason)
             self.assertEqual(bash("pgrep -fc pytest"), {})
 
+    def test_time_limit_drains_like_an_operator_stop(self):
+        self.hook("SessionStart")
+        config = G.load(self.run_dir / "config.json")
+        G.save(self.run_dir / "config.json", dict(config, unattended=True, deadline=time.time() + 3600))
+        worker = {"prompt": "x", "description": "routine: small fix", "model": "haiku"}
+        self.assertFalse(self.denied("Agent", **worker))
+        self.assertFalse((self.run_dir / "drain.request").exists())
+        G.save(self.run_dir / "config.json", dict(config, unattended=True, deadline=time.time() - 1))
+        self.assertTrue(self.denied("Agent", **worker))
+        self.assertTrue((self.run_dir / "drain.request").exists())
+        self.assertFalse(self.denied("Bash", command="git status --short"))
+        self.assertEqual(self.hook("Stop", background_tasks=[])["decision"], "block")
+
     def test_drain_gate(self):
         self.hook("SessionStart")
         self.assertFalse(self.denied("Agent", prompt="Implement", description="routine: small fix", model="haiku"))

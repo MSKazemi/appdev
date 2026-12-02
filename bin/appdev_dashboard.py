@@ -357,6 +357,9 @@ def run_facts(run, life, config, progress, now):
         ["Developer slots", slots],
         ["Opus", "enabled for this run" if config.get("allow_opus") else "not enabled"],
         ["Session guard", "startup observed" if (run / "guard.ready").is_file() else "not observed"],
+        ["Unattended", "yes" if config.get("unattended") else "no"],
+        ["Time limit", f"{dt.datetime.fromtimestamp(config['deadline']).astimezone():%Y-%m-%d %H:%M}"
+                       if isinstance(config.get("deadline"), (int, float)) else "none"],
         ["Stop requested", "yes: draining" if (run / "drain.request").exists() else "no"],
         ["Local test lock", test_lock(run)],
     ]

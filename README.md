@@ -102,6 +102,17 @@ appdev --repo ../my-app dashboard --watch --github   # keep it current until the
 
 The command writes one self-contained page to the target's `.git/appdev/dashboard.html` (readable only by you) and prints its `file://` address. It shows which agents are active now (model, task, current tool, last report), run facts (mode, running time, last event, guard, stop request, test lock), items needing attention, the stage of each issue in the run's scope, Brain and worker reports, model and error counts, Claude Code's usage estimate (API-equivalent, not a subscription charge), local branches not yet in `origin/main`, recent task activity and the final report. It starts no server and changes nothing else. It also lists today's commits and whether each is local, pushed or on `origin/main`. `--github` adds read-only `gh` queries, at most once a minute: scoped issue stages, all open issues, issues opened and closed today, ongoing issues (running scope, unmerged branch or open pull request naming them), open pull requests, and today's pushes and pull request merges. Without it, or when a query fails, those show as unknown or unavailable. "Today" means the local date. The page can contain task descriptions and report text, so treat it as private. It is an overview of observations, not verification.
 
+### Unattended and time-limited runs
+
+```bash
+appdev start 2 --unattended --hours=8            # prepare work locally overnight
+appdev start 2 --unattended --hours=8 --publish  # may also open and merge, within target policy
+```
+
+`--unattended` tells the Brain that nobody will answer: it records anything needing a person as blocked and moves to the next eligible item, and checks that `main` passes the required local gates before building on it. Without `--hours` it stops after 8 hours. `--hours=N` (1–24) works with or without it: when the time passes, the session guard creates the same drain marker as `appdev stop`. The guard acts on the next tool event, so admitted work and a long command can run past the limit. Where `systemd-inhibit` permits, an unattended run asks the system not to sleep; still check power and lid settings.
+
+It grants no extra authority. Merging without human review happens only if the target repository's own written policy allows it; otherwise the run leaves prepared branches for you. Instructions are not enforcement, so protect `main` with required checks before leaving a publish run alone. AppDev does not restart a run that ends early, for example on a subscription usage limit or a failure.
+
 ### Monitor activity
 
 The default terminal display is now a concise timestamped activity feed. From another terminal in the same application checkout:
