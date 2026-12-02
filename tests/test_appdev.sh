@@ -215,6 +215,12 @@ git remote set-url origin https://github.com/example/test-app.git
 expect_fail bash "$appdev" start 0
 expect_fail bash "$appdev" start 7
 expect_fail bash "$appdev" start 2 extra
+expect_fail bash "$appdev" start 1 --issues=
+expect_fail bash "$appdev" start 1 --issues=0
+expect_fail bash "$appdev" start 1 --issues=1,
+expect_fail bash "$appdev" start 1 --issues=a
+expect_fail bash "$appdev" start 1 --issues=1 --issues=2
+expect_fail bash "$appdev" start 1 --allow-opus --allow-opus
 expect_fail bash "$appdev" start 1 --review-specialist=code-simplifier
 expect_fail bash "$appdev" start 1 --review-specialist=code-reviewer --review-specialist=pr-test-analyzer
 expect_fail bash "$appdev" start 1 --publish --review-specialist=code-reviewer
@@ -369,12 +375,15 @@ rc=0; wait "$pid" || rc=$?; pid=''
 printf 'PASS new run isolation and failure propagation\n'
 # A process that exits zero after killing an active test is not a successful drain.
 expect_fail bash "$appdev" start 1
-FAKE_INTERRUPTED=1 bash "$appdev" start 1 --recover > "$work/interrupted.log" 2>&1 & pid=$!
+FAKE_INTERRUPTED=1 bash "$appdev" start 1 --recover --issues=4,7 --allow-opus > "$work/interrupted.log" 2>&1 & pid=$!
 for ((i=0;i<200;i++)); do
   if [[ $(cat "$state/current") != "${run2##*/}" ]]; then break; fi
   sleep 0.05
 done
 run3=$(wait_ready)
+grep -Fq -- "/goal Completion condition (local publication mode): every issue in this run's scope (#4, #7) is either prepared locally" "$state/$(cat "$state/current")/drain.request.args"
+grep -Fq -- 'Issue scope: work only #4, #7.' "$state/$(cat "$state/current")/brain-prompt.md"
+grep -Fq -- 'Opus is enabled by the operator' "$state/$(cat "$state/current")/brain-prompt.md"
 bash "$appdev" stop >/dev/null
 rc=0; wait "$pid" || rc=$?; pid=''
 [[ $rc == 3 && $(cat "$run3/exit-code") == 0 ]]

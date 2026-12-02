@@ -237,7 +237,14 @@ class AgentRegistry:
                         update(row, now, "ACTIVE", "Agent tool progress reported", name)
             else:
                 # No attribution to Brain merely because parent ID is absent.
-                owner = self.owners.get(tool_id, parent or None)
+                owner = self.owners.get(tool_id)
+                if owner is None and parent:
+                    # A shell heartbeat names the running tool itself as parent;
+                    # attribute it to that tool's actor, never to a new invocation.
+                    if parent not in self.data["calls"] and (parent in self.owners or parent in self.returned):
+                        tool_id, owner = parent, self.owners.get(parent)
+                    else:
+                        owner = parent
                 if owner is not None and tool_id not in self.returned:
                     update(self.actor(owner, now), now, "ACTIVE", "Tool execution reported", name)
         elif kind == "user":

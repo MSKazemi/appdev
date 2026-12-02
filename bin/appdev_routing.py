@@ -9,10 +9,16 @@ CURRENT_ID = re.compile(r"claude-" + FAMILY + r"-[0-9]+(?:-[0-9]+)*(?:-latest)?"
 LEGACY_ID = re.compile(r"claude-[0-9]+(?:-[0-9]+)*-" + FAMILY + r"(?:-[0-9]{8}|-latest)?")
 
 
-def admission_error(args):
+def admission_error(args, allow_opus=False):
     """Require an explicit alias consistent with the Brain's declared task class."""
     description = args.get("description")
     category, sep, reason = description.partition(":") if isinstance(description, str) else ("", "", "")
+    if category == "critical":
+        if not allow_opus:
+            return "Model routing: critical: (Opus) was not enabled for this run; use complex: or escalation: with model=sonnet."
+        if not reason.strip() or args.get("model") != "opus":
+            return "Model routing: critical requires a concrete reason and explicit model=opus."
+        return ""
     if not sep or category not in ROUTES or not reason.strip():
         return ("Model routing: start description with routine:, review:, complex: or escalation: "
                 "followed by a concise task-specific reason. Routine work uses Haiku; the other classes use Sonnet.")

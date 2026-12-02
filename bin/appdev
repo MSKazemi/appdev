@@ -4,15 +4,15 @@ set -euo pipefail
 umask 077
 
 die() { printf 'appdev: %s\n' "$*" >&2; exit 1; }
-usage() { printf 'Usage: appdev check | start [1-6] [--publish] [--recover] [--review-specialist=NAME] [--native-sandbox] [--native-metrics] | status [--github] | agents [--watch|--follow] | issues [--watch|--follow] [--today] | logs [--follow] [--raw] [--lines N] [--color auto|always|never] | stop | recover | test -- COMMAND [ARG...]\n       appdev --repo PATH {status|agents|logs|issues} [OPTIONS]\nThe --repo selector is for monitoring only; PATH is a local application checkout.\nStop requests a graceful drain; it does not kill processes.\n'; }
+usage() { printf 'Usage: appdev check | start [1-6] [--publish] [--recover] [--issues=N[,N...]] [--allow-opus] [--review-specialist=NAME] [--native-sandbox] [--native-metrics] | status [--github] | agents [--watch|--follow] | dashboard [--watch] [--github] | issues [--watch|--follow] [--today] | logs [--follow] [--raw] [--lines N] [--color auto|always|never] | stop | recover | test -- COMMAND [ARG...]\n       appdev --repo PATH {status|agents|dashboard|logs|issues} [OPTIONS]\nThe --repo selector is for monitoring only; PATH is a local application checkout.\nStop requests a graceful drain; it does not kill processes.\n'; }
 checkout=.
 if [[ ${1:-} == --repo ]]; then
-  [[ $# -ge 3 && -n $2 ]] || die 'use appdev --repo PATH status|agents|logs|issues [OPTIONS]'
+  [[ $# -ge 3 && -n $2 ]] || die 'use appdev --repo PATH status|agents|dashboard|logs|issues [OPTIONS]'
   checkout=$2
   shift 2
   case "$1" in
-    status|agent|agents|logs|issues) ;;
-    *) die '--repo is supported only for status, agents (agent), logs and issues; run other commands from the target checkout' ;;
+    status|agent|agents|dashboard|logs|issues) ;;
+    *) die '--repo is supported only for status, agents (agent), dashboard, logs and issues; run other commands from the target checkout' ;;
   esac
   [[ -d "$checkout" ]] || die 'specified --repo path is not a directory'
   # Explicit selection must not silently resolve to another checkout through
@@ -30,6 +30,7 @@ case "$mode" in
   start)
     slots=3; publication=local; recovery=0; count_seen=0
     review_specialist=''; native_sandbox=0; native_metrics=0
+    allow_opus=0; issues=''
     valid_color "$color" || die 'APPDEV_COLOR must be auto, always or never'
     export APPDEV_COLOR="$color"
     for flag in "${@:2}"; do
@@ -37,6 +38,12 @@ case "$mode" in
         [1-6]) (( count_seen == 0 )) || die 'duplicate developer count'; slots=$flag; count_seen=1 ;;
         --publish) publication=publish ;;
         --recover) recovery=1 ;;
+        --allow-opus) (( allow_opus == 0 )) || die 'duplicate --allow-opus'; allow_opus=1 ;;
+        --issues=*)
+          [[ -z $issues ]] || die 'duplicate --issues'
+          issues=${flag#*=}
+          [[ ${#issues} -le 200 && $issues =~ ^[1-9][0-9]*(,[1-9][0-9]*)*$ ]] || die '--issues requires comma-separated issue numbers, for example --issues=12,15'
+          ;;
         --review-specialist=*)
           [[ -z $review_specialist ]] || die 'duplicate review specialist'
           review_specialist=${flag#*=}
@@ -63,6 +70,12 @@ case "$mode" in
       case "$2" in --watch|--follow) watch_args=(--watch) ;; *) die 'agents accepts only --watch or --follow' ;; esac
     fi
     valid_color "$color" || die 'APPDEV_COLOR must be auto, always or never'
+    ;;
+  dashboard)
+    dashboard_args=()
+    for flag in "${@:2}"; do
+      case "$flag" in --watch|--github) dashboard_args+=("$flag") ;; *) die 'dashboard accepts --watch and --github' ;; esac
+    done
     ;;
   issues)
     issues_watch=0; issues_today=0
@@ -100,7 +113,7 @@ case "$mode" in
 esac
 command -v git >/dev/null || die 'git is required'
 command -v flock >/dev/null || die 'flock is required (Linux/util-linux)'
-root=$(git -C "$checkout" rev-parse --show-toplevel 2>/dev/null) || die 'select a local application Git checkout: cd into it or use appdev --repo PATH status|agents|logs|issues'
+root=$(git -C "$checkout" rev-parse --show-toplevel 2>/dev/null) || die 'select a local application Git checkout: cd into it or use appdev --repo PATH status|agents|dashboard|logs|issues'
 common=$(git -C "$root" rev-parse --path-format=absolute --git-common-dir) || die 'cannot find the Git common directory'
 # Resolve a standard GitHub.com origin without printing credential-bearing URLs.
 repo_from_remote() {
@@ -275,7 +288,7 @@ invalid_run_message() {
 # its AppDev metadata. A start racing this check can be observed on retry.
 if [[ ! -e "$state" && ! -L "$state" ]]; then
   case "$mode" in
-    agents) no_run_message; exit 0 ;;
+    agents|dashboard) no_run_message; exit 0 ;;
     logs) no_run_message >&2; exit 1 ;;
   esac
 fi
@@ -394,6 +407,15 @@ case "$mode" in
     command -v python3 >/dev/null && [[ -f "$agents" ]] || die 'Python 3 and appdev_agents.py are required'
     APPDEV_COLOR="$color" APPDEV_VIEW_ROOT="$root" exec python3 "$agents" "$run" "${watch_args[@]}"
     ;;
+  dashboard)
+    run_rc=0
+    run=$(current_run) || run_rc=$?
+    exec 9>&- 8>&-
+    if (( run_rc == 2 )); then invalid_run_message; exit 1; fi
+    if (( run_rc == 1 )); then no_run_message; exit 0; fi
+    command -v python3 >/dev/null && [[ -f "$script_dir/appdev_dashboard.py" ]] || die 'Python 3 and appdev_dashboard.py are required'
+    PYTHONDONTWRITEBYTECODE=1 exec python3 "$script_dir/appdev_dashboard.py" "$root" "$run" "${dashboard_args[@]}"
+    ;;
   logs)
     run_rc=0
     run=$(current_run) || run_rc=$?
@@ -496,7 +518,7 @@ case "$mode" in
     # record and release the transition lock before expensive worktree reads.
     flock -u 8
     exec 8>&-
-    if ! python3 -B "$guard" configure "$run" "$script_dir/appdev" "$root" "$publication" "$review_specialist" "$native_sandbox" "$native_metrics"; then
+    if ! python3 -B "$guard" configure "$run" "$script_dir/appdev" "$root" "$publication" "$review_specialist" "$native_sandbox" "$native_metrics" "$allow_opus" "$issues"; then
       printf '%s\n' 'Inventory or configuration failed; Claude was not launched.' > "$run/startup.error"
       rm -f -- "$run/startup.pending"
       die 'could not prepare pinned guard and worktree inventory; inspect recovery'
@@ -527,12 +549,17 @@ case "$mode" in
     # The /goal evaluator judges this text and Claude Code caps it at 4000
     # characters, so it holds only the completion condition (no paths).
     # Run-specific instructions go in the system prompt's "This run" section.
-    if [[ $publication == local ]]; then
-      done_when="every eligible backlog issue is either prepared locally (committed on its own branch and tested through the launcher test wrapper) or blocked with recorded evidence, or an operator drain was acknowledged and all admitted work finished or checkpointed; and a final appdev checkpoint is recorded. Merging, pushing, pull requests, remote CI and verifying main are outside local mode and are not required for completion"
-    else
-      done_when="every eligible backlog issue is merged with main verified, or blocked with recorded evidence (including pending CI or required human review), or an operator drain was acknowledged and all admitted work finished or checkpointed; and a final appdev checkpoint is recorded"
+    subject='every eligible backlog issue'; work='Work the existing eligible backlog'
+    if [[ -n $issues ]]; then
+      scope="#${issues//,/, #}"
+      subject="every issue in this run's scope ($scope)"; work="Work only issues $scope"
     fi
-    goal="/goal Completion condition ($publication publication mode): $done_when. Work the existing eligible backlog under the appended master prompt and its \"This run\" section, using up to $slots isolated development slots, until this condition holds. Do not stop merely because one PR is opened or one worker finishes, and do not claim completion without evidence. The terminal report states the completion reason, exact commit and PR evidence, pending checks, blocked work and whether any worker is still active."
+    if [[ $publication == local ]]; then
+      done_when="$subject is either prepared locally (committed on its own branch and tested through the launcher test wrapper) or blocked with recorded evidence, or an operator drain was acknowledged and all admitted work finished or checkpointed; and a final appdev checkpoint is recorded. Merging, pushing, pull requests, remote CI and verifying main are outside local mode and are not required for completion"
+    else
+      done_when="$subject is merged with main verified, or blocked with recorded evidence (including pending CI or required human review), or an operator drain was acknowledged and all admitted work finished or checkpointed; and a final appdev checkpoint is recorded"
+    fi
+    goal="/goal Completion condition ($publication publication mode): $done_when. The final report naming each issue, or each group of issues sharing one blocker, with its state is sufficient evidence; per-issue files and quotations are not required, and an action the session permissions deny is a blocker to report, not a reason to continue. $work under the appended master prompt and its \"This run\" section, using up to $slots isolated development slots, until this condition holds. Do not stop merely because one PR is opened or one worker finishes, and do not claim completion without evidence. The terminal report states the completion reason, exact commit and PR evidence, pending checks, blocked work and whether any worker is still active."
     brief="$run/brain-prompt.md"
     {
       cat -- "$prompt"
@@ -541,8 +568,14 @@ case "$mode" in
       printf -- '- Publication mode: %s. Local means no pushes, PR creation or GitHub mutations, no waiting for remote CI you cannot trigger, and no marking GitHub items Done. Publish still requires every target-specific approval, including pre-PR human review.\n' "$publication"
       printf -- '- Drain marker: %s. Check whether it exists before every new claim or dispatch, at worker/CI completion and during bounded waits. If it exists: claim no new issues, run `%s ack`, finish or safely checkpoint every admitted task, collect all worker results, report blocked work, record pending remote CI instead of waiting, spawn no new workers, and in publish mode verify eligible merges and main.\n' "$APPDEV_DRAIN_FILE" "$APPDEV_LAUNCHER"
       printf -- '- Before any new claim, read %s and reconcile existing dirty, locked or detached worktrees and previous runs; do not overwrite or duplicate work.\n' "$run/before.json"
-      printf -- '- Guard: foreground subagents and shell calls only. Every local test runs as `%s test -- COMMAND` from its worktree, or as `cd WORKTREE_PATH && %s test -- COMMAND` with no other chaining; one test process is admitted at a time.\n' "$APPDEV_LAUNCHER" "$APPDEV_LAUNCHER"
-      printf -- '- Model routing: every Agent/Task call passes an explicit model and a description starting `routine:` (haiku), `review:` (sonnet), `complex:` (sonnet) or `escalation:` (sonnet), then the specific task or reason. Check observed models with `%s agents`; report missing observations as unknown, and a mismatch or unavailable model as a blocker for affected new dispatches instead of repeated fallback.\n' "$APPDEV_LAUNCHER"
+      printf -- '- Guard: foreground subagents and shell calls only. Every local test runs as `%s test -- COMMAND` from its worktree, or as `cd WORKTREE_PATH && %s test -- COMMAND`, as the whole Bash call with no pipes, redirections or other commands; one test process is admitted at a time.\n' "$APPDEV_LAUNCHER" "$APPDEV_LAUNCHER"
+      printf -- '- Model routing: every Agent/Task call passes an explicit model and a description starting `routine:` (haiku), `review:` (sonnet), `complex:` (sonnet) or `escalation:` (sonnet), then the specific task or reason. Choose haiku first: lookups, inventories, checking a known list against the code, running and summarizing checks, docs and commit chores are `routine:`. Check observed models with `%s agents`; report missing observations as unknown, and a mismatch or unavailable model as a blocker for affected new dispatches instead of repeated fallback.\n' "$APPDEV_LAUNCHER"
+      if [[ -n $issues ]]; then
+        printf -- '- Issue scope: work only #%s. Read other issues and PRs only as far as needed to find dependencies and duplicate work; do not claim, implement or classify them. A dependency outside the scope is a blocker to report.\n' "${issues//,/, #}"
+      fi
+      if (( allow_opus )); then
+        printf -- '- Opus is enabled by the operator for this run only, as an exception: a description starting `critical:` with explicit model=opus, for a bounded Sonnet attempt that failed, or a hard design, concurrency, security or data-integrity decision where a wrong answer is expensive. State that evidence after the colon and in the work packet. Haiku stays the first choice and Sonnet the next; never use Opus for routine work.\n'
+      fi
       if [[ -n $review_specialist ]]; then
         printf -- '- Native review pilot: for the first suitable prepared candidate before finalizing, dispatch the installed official `pr-review-toolkit:%s` agent directly via foreground Agent/Task (`subagent_type` exactly this name, `description` beginning `review:`, explicit `model: sonnet`). Give the exact SHA/diff and a read-only review task; do not invoke the toolkit fan-out command. Keep required independent general review, tests and scope. A specialist cannot replace a broader review it did not perform. If unavailable, denied, mismatched, or unobserved, report the pilot as blocked or unverified; never claim it ran or weaken the guards. No new agent after drain.\n' "$review_specialist"
       fi
@@ -571,7 +604,7 @@ case "$mode" in
     claude -p --model sonnet --effort "$effort" --permission-mode dontAsk \
       --setting-sources project,local --strict-mcp-config --settings "$run/settings.json" \
       --append-system-prompt-file "$brief" \
-      --append-subagent-system-prompt "Work only on the Brain's assigned task in its verified worktree. Do not claim issues, change project status, publish PRs, merge, deploy, alter policy or spend resources. Use foreground commands only and use $APPDEV_LAUNCHER test -- COMMAND for every local test, from your worktree or as cd WORKTREE_PATH && $APPDEV_LAUNCHER test -- COMMAND (no other chaining). Do not start a full suite unless target policy requires it and Brain assigned it. Report exact scope, SHA, checks, failures, uncommitted changes and limitations; do not spawn nested agents." \
+      --append-subagent-system-prompt "Work only on the Brain's assigned task in its verified worktree. Do not claim issues, change project status, publish PRs, merge, deploy, alter policy or spend resources. Use foreground commands only and use $APPDEV_LAUNCHER test -- COMMAND for every local test, from your worktree or as cd WORKTREE_PATH && $APPDEV_LAUNCHER test -- COMMAND. That must be the whole Bash call: no pipes, redirections, other commands or file edits around it. Keep other shell calls short and plain, since worktree isolation refuses compound commands it cannot verify. Read, Edit and Write files by their path inside your worktree, not the shared checkout; writes elsewhere may be denied. Do not start a full suite unless target policy requires it and Brain assigned it. Report exact scope, SHA, checks, failures, uncommitted changes and limitations; do not spawn nested agents." \
       --output-format stream-json --verbose "$goal" | python3 "$monitor" stream "$run"
     codes=("${PIPESTATUS[@]}")
     set -e

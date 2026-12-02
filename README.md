@@ -84,6 +84,24 @@ From another terminal in the same application checkout or one of its linked work
 ~/projects/appdev/bin/appdev stop
 ```
 
+### Scoped runs and bigger models
+
+```bash
+appdev start 2 --issues=12,15          # work only these issues
+appdev start 2 --issues=12 --allow-opus  # also permit rare Opus escalation
+```
+
+Scoped runs suit a large backlog where most items need people, hardware or approval. Routing stays Haiku first, then Sonnet. `--allow-opus` additionally admits `critical:` dispatches with `model: opus` for that run only; it uses more of your subscription quota. Scope is an instruction to the Brain, not a guard-enforced restriction.
+
+### Dashboard
+
+```bash
+appdev --repo ../my-app dashboard                    # write the page once
+appdev --repo ../my-app dashboard --watch --github   # keep it current until the run ends
+```
+
+The command writes one self-contained page to the target's `.git/appdev/dashboard.html` (readable only by you) and prints its `file://` address. It shows which agents are active now (model, task, current tool, last report), run facts (mode, running time, last event, guard, stop request, test lock), items needing attention, the stage of each issue in the run's scope, Brain and worker reports, model and error counts, Claude Code's usage estimate (API-equivalent, not a subscription charge), local branches not yet in `origin/main`, recent task activity and the final report. It starts no server and changes nothing else. It also lists today's commits and whether each is local, pushed or on `origin/main`. `--github` adds read-only `gh` queries, at most once a minute: scoped issue stages, all open issues, issues opened and closed today, ongoing issues (running scope, unmerged branch or open pull request naming them), open pull requests, and today's pushes and pull request merges. Without it, or when a query fails, those show as unknown or unavailable. "Today" means the local date. The page can contain task descriptions and report text, so treat it as private. It is an overview of observations, not verification.
+
 ### Monitor activity
 
 The default terminal display is now a concise timestamped activity feed. From another terminal in the same application checkout:
