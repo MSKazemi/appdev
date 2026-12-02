@@ -19,6 +19,8 @@ LIVE = {"STARTING", "RUNNING", "DRAIN_REQUESTED", "FINALIZING"}
 REFRESH_SECONDS = 15
 LIMIT = 1000
 QUIET_SECONDS = 600
+UNKNOWN_RETRIES = 5
+ORIGIN = re.compile(r"(?:https://github\.com/|git@github\.com:|ssh://git@github\.com/)([A-Za-z0-9-]+/[A-Za-z0-9_.-]+)")
 GITHUB_SECONDS = 60
 ACTIVITY = re.compile(r"\[\d\d:\d\d:\d\d\] \[(AGENT REQUEST|TASK|TOOL ERROR|ROUTING WARN)\] ")
 STYLE = """
@@ -43,11 +45,27 @@ def obj(value):
     return value if isinstance(value, dict) else {}
 
 
+def origin_repository(root):
+    """The GitHub repository behind origin, matching the launcher's accepted URL forms."""
+    urls = (command(root, "git", "remote", "get-url", "--all", "origin") or "").splitlines()
+    if len(urls) != 1:
+        return None
+    match = ORIGIN.fullmatch(urls[0].rstrip("/").removesuffix(".git"))
+    return "github.com/" + match.group(1) if match else None
+
+
 def command(root, *argv):
     """Run a read-only command; None means unavailable, never an empty result."""
+    env = dict(os.environ, GH_PROMPT_DISABLED="1")
+    if argv[0] == "gh":
+        # gh may otherwise prefer an upstream remote over the origin AppDev works on.
+        name = origin_repository(root)
+        if name is None:
+            return None
+        env["GH_REPO"] = name
     try:
-        done = subprocess.run(argv, cwd=root, capture_output=True, text=True, timeout=15,
-                              env=dict(os.environ, GH_PROMPT_DISABLED="1"))
+        done = subprocess.run(argv, cwd=root, capture_output=True, text=True, errors="replace",
+                              timeout=15, env=env)
     except (OSError, subprocess.SubprocessError):
         return None
     return done.stdout if done.returncode == 0 else None
@@ -60,7 +78,7 @@ def branches(root):
     if refs is None or command(root, "git", "rev-parse", "--verify", "-q", "origin/main") is None:
         return None
     rows = []
-    for line in refs.splitlines()[:100]:
+    for line in [x for x in refs.split("\n") if x][:100]:
         name, sha, date = line.split("\0")
         ahead = (command(root, "git", "rev-list", "--count", f"origin/main..{sha}") or "").strip()
         if ahead in {"", "0"}:
@@ -183,7 +201,8 @@ def commits(root, day):
     if log is None:
         return None
     rows = []
-    for line in log.splitlines():
+    # Only newline ends a record: subjects may hold other Unicode line breaks.
+    for line in [x for x in log.split("\n") if x]:
         sha, short, when, author, parents, subject = line.split("\0", 5)
         if main is None or remote is None:
             where = "unknown"
@@ -213,6 +232,8 @@ def ongoing(numbers, live, pending, repo):
                 reasons.append(f"open PR #{pull.get('number')}")
         if reasons:
             rows.append(dict(issue, why="; ".join(reasons)))
+    if not rows and (pending is None or repo["pulls"] is None):
+        return None  # a missing source cannot establish that nothing is ongoing
     return rows
 
 
@@ -267,6 +288,8 @@ def repository_view(root, numbers, live, pending, repo, now):
     if repo is None:
         out.append("<p class=muted>Add --github to read issues, pull requests, pushes and merges.</p>")
     else:
+        if parts["ongoing"] is not None and (pending is None or repo["pulls"] is None):
+            out.append("<p class=bad>The ongoing list is partial: branches or pull requests could not be read.</p>")
         out.append(section("Ongoing issues", ["Issue", "Title", "Why listed"],
                            issues(parts["ongoing"], lambda r: r["why"]), "No open issue shows a sign of work."))
         out.append(section("Issues closed today", ["Issue", "Title", "Closed"],
@@ -530,9 +553,18 @@ def main():
     target = run.parent / "dashboard.html"
     remote, repo, fetched = None, None, 0.0
     announced = False
+    unknown = 0
     try:
         while True:
             life = lifecycle(run)
+            # A hook or status command briefly holding the control lock reads as
+            # UNKNOWN; do not mistake that for the end of the run.
+            if life == "UNKNOWN" and unknown < UNKNOWN_RETRIES:
+                unknown += 1
+                time.sleep(1)
+                continue
+            if life != "UNKNOWN":
+                unknown = 0
             live = life in LIVE
             numbers = [n for n in load(run / "config.json").get("issues", []) if type(n) is int]
             # Always refetch for the final page so it does not keep an old snapshot.

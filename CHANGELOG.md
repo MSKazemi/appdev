@@ -5,6 +5,7 @@ Notable changes to AppDev. The project is an experimental alpha; versions follow
 ## [Unreleased]
 
 ### Fixed
+- Found by review: `dashboard --watch` no longer ends on a briefly unreadable run state; dashboard GitHub queries are pinned to `origin`; unusual commit subjects no longer crash it; a partial "ongoing" list is not shown as empty. The test lock is no longer released by a command that reuses its descriptor, and unattended runs hold off sleep from a side process so Claude keeps the run lock.
 - Long test suites were killed by Claude Code's 10-minute limit for one shell call; new runs raise the per-call maximum to 60 minutes and the default to 10.
 - Workers failed with exit 75 while another suite ran, because the test lock waited only 120 seconds. It now waits 480 (`APPDEV_TEST_LOCK_WAIT`) and says that the command did not run.
 - A Brain waiting on a foreground agent no longer decays to `UNKNOWN` while that agent keeps reporting.
