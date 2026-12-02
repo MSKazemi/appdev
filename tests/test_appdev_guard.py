@@ -249,6 +249,12 @@ class GuardTests(unittest.TestCase):
         self.assertFalse(self.denied("Bash", command="git status --short"))
         self.assertEqual(self.hook("Stop", background_tasks=[])["decision"], "block")
 
+    def test_long_test_calls_and_graphql_message(self):
+        env = G.load(self.run_dir / "settings.json")["env"]
+        self.assertEqual(env["BASH_MAX_TIMEOUT_MS"], "3600000")
+        reason = self.tool("Bash", command="gh api graphql -f query=x")
+        self.assertIn("gh issue view", json.dumps(reason))
+
     def test_drain_gate(self):
         self.hook("SessionStart")
         self.assertFalse(self.denied("Agent", prompt="Implement", description="routine: small fix", model="haiku"))
@@ -493,6 +499,23 @@ class GuardTests(unittest.TestCase):
         failed = subprocess.run([str(LAUNCHER), "test", "--", "false"], cwd=self.root)
         self.assertEqual(failed.returncode, 1)
         self.assertEqual(subprocess.run([str(LAUNCHER), "test", "--", "true"], cwd=self.linked).returncode, 0)
+
+    def test_busy_lock_says_the_command_did_not_run(self):
+        ready = Path(self.temp.name) / "ready"
+        program = "import sys,time; open(sys.argv[1],'w').close(); time.sleep(3)"
+        holder = subprocess.Popen([str(LAUNCHER), "test", "--", sys.executable, "-c", program, str(ready)], cwd=self.root)
+        self.addCleanup(holder.wait)
+        for _ in range(200):
+            if ready.exists():
+                break
+            time.sleep(.02)
+        marker = Path(self.temp.name) / "ran"
+        blocked = subprocess.run([str(LAUNCHER), "test", "--", "touch", str(marker)], cwd=self.linked,
+                                 env=dict(os.environ, APPDEV_TEST_LOCK_WAIT="0"), capture_output=True, text=True)
+        self.assertEqual(blocked.returncode, 75)
+        self.assertIn("did not run", blocked.stderr)
+        self.assertFalse(marker.exists())
+        self.assertEqual(holder.wait(timeout=10), 0)
 
 
 if __name__ == "__main__":

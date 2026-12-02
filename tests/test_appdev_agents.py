@@ -135,6 +135,19 @@ class RegistryTests(unittest.TestCase):
         self.emit(beat)
         self.assertEqual(list(self.calls()), ["a"])
 
+    def test_brain_stays_waiting_while_its_agent_reports(self):
+        self.emit(assistant(None, "sonnet", tool("a", "Agent", description="Implement", model="haiku")))
+        self.assertEqual(self.r.data["brain"]["state"], "WAITING")
+        self.now += 500
+        self.emit(assistant("a", "haiku", tool("bash-a", "Bash", command="PRIVATE_COMMAND")))
+        self.assertEqual(self.r.data["brain"]["last"], self.now)
+        self.now += 500
+        self.emit({"type": "tool_progress", "tool_use_id": "bash-a-heartbeat-0", "tool_name": "Bash",
+                   "parent_tool_use_id": "bash-a", "heartbeat": True})
+        self.assertEqual((self.r.data["brain"]["state"], self.r.data["brain"]["last"]), ("WAITING", self.now))
+        self.emit(result("a"))
+        self.assertEqual(self.r.data["brain"]["state"], "ACTIVE")
+
     def test_tasks_join_only_by_id_and_resumed_runs(self):
         self.emit(assistant(None, "sonnet", tool("a", "Agent", description="Same")))
         self.emit(task("task_started", "t", run_id="01", task_type="local_agent", description="Same"))

@@ -305,7 +305,14 @@ mkdir -p -- "$state"
 # share it across linked worktrees. No shell eval and no silent timeout.
 if [[ $mode == test ]]; then
   shift 2
-  exec flock -w 120 -E 75 "$state/test.lock" "$@"
+  wait=${APPDEV_TEST_LOCK_WAIT:-480}
+  [[ $wait =~ ^[0-9]{1,4}$ ]] || die 'APPDEV_TEST_LOCK_WAIT must be a number of seconds from 0 to 9999'
+  exec 7>>"$state/test.lock"
+  if ! flock -w "$wait" -E 75 7; then
+    printf 'appdev: another local test still holds the lock after %s s; this command did not run. Retry when it finishes.\n' "$wait" >&2
+    exit 75
+  fi
+  exec "$@"
 fi
 # Serialize start/stop transitions; the run lock remains held during Claude.
 exec 8>"$state/control.lock"
@@ -576,8 +583,11 @@ case "$mode" in
       printf -- '- Publication mode: %s. Local means no pushes, PR creation or GitHub mutations, no waiting for remote CI you cannot trigger, and no marking GitHub items Done. Publish still requires every target-specific approval, including pre-PR human review.\n' "$publication"
       printf -- '- Drain marker: %s. Check whether it exists before every new claim or dispatch, at worker/CI completion and during bounded waits. If it exists: claim no new issues, run `%s ack`, finish or safely checkpoint every admitted task, collect all worker results, report blocked work, record pending remote CI instead of waiting, spawn no new workers, and in publish mode verify eligible merges and main.\n' "$APPDEV_DRAIN_FILE" "$APPDEV_LAUNCHER"
       printf -- '- Before any new claim, read %s and reconcile existing dirty, locked or detached worktrees and previous runs; do not overwrite or duplicate work.\n' "$run/before.json"
-      printf -- '- Guard: foreground subagents and shell calls only. Every local test runs as `%s test -- COMMAND` from its worktree, or as `cd WORKTREE_PATH && %s test -- COMMAND`, as the whole Bash call with no pipes, redirections or other commands; one test process is admitted at a time.\n' "$APPDEV_LAUNCHER" "$APPDEV_LAUNCHER"
+      printf -- '- Guard: foreground subagents and shell calls only. Every local test runs as `%s test -- COMMAND` from its worktree, or as `cd WORKTREE_PATH && %s test -- COMMAND`, as the whole Bash call with no pipes, redirections or other commands; one test process is admitted at a time. A call may wait several minutes for that lock, and full suites can be long: set the Bash tool timeout for test commands to cover both (up to 60 minutes). Exit 75 with the lock message means the tests did not run.\n' "$APPDEV_LAUNCHER" "$APPDEV_LAUNCHER"
       printf -- '- Model routing: every Agent/Task call passes an explicit model and a description starting `routine:` (haiku), `review:` (sonnet), `complex:` (sonnet) or `escalation:` (sonnet), then the specific task or reason. Choose haiku first: lookups, inventories, checking a known list against the code, running and summarizing checks, docs and commit chores are `routine:`. Check observed models with `%s agents`; report missing observations as unknown, and a mismatch or unavailable model as a blocker for affected new dispatches instead of repeated fallback.\n' "$APPDEV_LAUNCHER"
+      if [[ $publication == publish ]] || (( unattended )); then
+        printf -- '- Baseline first: before implementing or dispatching, run the required local gates on current main. If main already fails one, fix it first as a separate minimal change when the run scope allows; otherwise record the dependent items as blocked without spending work on them.\n'
+      fi
       if [[ -n $issues ]]; then
         printf -- '- Issue scope: work only #%s. Read other issues and PRs only as far as needed to find dependencies and duplicate work; do not claim, implement or classify them. A dependency outside the scope is a blocker to report.\n' "${issues//,/, #}"
       fi
@@ -588,7 +598,7 @@ case "$mode" in
         printf -- '- Time limit: %s hours. When it passes, the guard creates the drain marker; drain as described above. Do not start work that cannot reach a safe checkpoint in the remaining time.\n' "$hours"
       fi
       if (( unattended )); then
-        printf -- '- Unattended run: nobody will answer until it ends. Never ask a question or wait for a person. When an item needs approval, a decision, hardware or credentials, record it as blocked with the exact next step and continue with the next eligible item; end the run only when nothing eligible remains or the time limit drains it. Before implementing, run the required local gates on current main. If main already fails one, fix it first as a separate minimal change when the run scope allows, otherwise record the dependent items as blocked without spending work on them. This grants no extra authority: merge without human review only where the target repository written policy permits it for this kind of run, and meet every condition it states; otherwise leave a prepared branch for review.\n'
+        printf -- '- Unattended run: nobody will answer until it ends. Never ask a question or wait for a person. When an item needs approval, a decision, hardware or credentials, record it as blocked with the exact next step and continue with the next eligible item; end the run only when nothing eligible remains or the time limit drains it. This grants no extra authority: merge without human review only where the target repository written policy permits it for this kind of run, and meet every condition it states; otherwise leave a prepared branch for review.\n'
       fi
       if [[ -n $review_specialist ]]; then
         printf -- '- Native review pilot: for the first suitable prepared candidate before finalizing, dispatch the installed official `pr-review-toolkit:%s` agent directly via foreground Agent/Task (`subagent_type` exactly this name, `description` beginning `review:`, explicit `model: sonnet`). Give the exact SHA/diff and a read-only review task; do not invoke the toolkit fan-out command. Keep required independent general review, tests and scope. A specialist cannot replace a broader review it did not perform. If unavailable, denied, mismatched, or unobserved, report the pilot as blocked or unverified; never claim it ran or weaken the guards. No new agent after drain.\n' "$review_specialist"
