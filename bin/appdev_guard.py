@@ -178,9 +178,12 @@ def describe(rows):
 
 
 def configure(run, launcher, root, publication, review_specialist="", native_sandbox=False, native_metrics=False,
-              allow_opus=False, issues=""):
+              allow_opus=False, issues="",
+              unattended=False, hours=""):
     if issues and not re.fullmatch(r"[1-9][0-9]*(,[1-9][0-9]*)*", issues):
         raise ValueError("invalid issue scope")
+    if hours and not re.fullmatch(r"[1-9]|1[0-9]|2[0-4]", hours):
+        raise ValueError("invalid time limit")
     if review_specialist and review_specialist not in REVIEW_SPECIALISTS:
         raise ValueError("unsupported PR Review Toolkit specialist")
     if publication != "local" and (review_specialist or native_sandbox or native_metrics):
@@ -192,6 +195,7 @@ def configure(run, launcher, root, publication, review_specialist="", native_san
     config = {"root": str(root), "publication": publication,
               "routing_policy": POLICY, "invocation_evidence": 1,
               "allow_opus": allow_opus, "issues": [int(n) for n in issues.split(",") if n],
+              "unattended": unattended, "deadline": time.time() + int(hours) * 3600 if hours else None,
               "native_pilots": {"review_specialist": review_specialist,
                                 "sandbox": native_sandbox, "metrics": native_metrics}}
     runtime = verify_runtime(run)
@@ -600,6 +604,11 @@ def hook(run, launcher, data):
     # Match the launcher's stop/start serialization. Admission before the
     # marker is considered already admitted work, even if actual launch is later.
     with transition_lock(run):
+        deadline = load(run / "config.json").get("deadline")
+        if (isinstance(deadline, (int, float)) and time.time() >= deadline
+                and not (run / "drain.request").exists() and not (run / "exit-code").exists()):
+            # Same marker as an operator stop: finish admitted work, start nothing new.
+            (run / "drain.request").touch()
         drain = (run / "drain.request").exists()
         if drain and not (run / "drain.observed").exists():
             save(run / "drain.observed", {"time": time.time(), "event": event})
@@ -720,9 +729,9 @@ def main():
     elif action == "configure":
         if len(argv) == 4:
             configure(run, Path(argv[1]), Path(argv[2]), argv[3])
-        elif len(argv) == 9 and all(v in {"0", "1"} for v in argv[5:8]):
+        elif len(argv) == 11 and all(argv[i] in {"0", "1"} for i in (5, 6, 7, 9)):
             configure(run, Path(argv[1]), Path(argv[2]), argv[3], argv[4], argv[5] == "1", argv[6] == "1",
-                      argv[7] == "1", argv[8])
+                      argv[7] == "1", argv[8], argv[9] == "1", argv[10])
         else:
             sys.exit("invalid run configuration")
     elif action == "hook":
@@ -787,6 +796,10 @@ def main():
                   + ("; Opus critical enabled" if config.get("allow_opus") else ""))
             if config.get("issues"):
                 print("Issue scope: " + ", ".join(f"#{n}" for n in config["issues"]))
+            if config.get("unattended"):
+                print("Unattended: no operator answers until the run ends")
+            if isinstance(config.get("deadline"), (int, float)):
+                print("Time limit: drains after " + time.strftime("%Y-%m-%d %H:%M", time.localtime(config["deadline"])))
         if (run / "drain.request").exists():
             print("Drain: " + ("ACKNOWLEDGED" if (run / "drain.ack").exists() else "OBSERVED_BY_HOOK" if (run / "drain.observed").exists() else "REQUESTED; not acknowledged"))
         result = load(run / "outcome.json")

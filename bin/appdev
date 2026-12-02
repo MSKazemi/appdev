@@ -4,7 +4,7 @@ set -euo pipefail
 umask 077
 
 die() { printf 'appdev: %s\n' "$*" >&2; exit 1; }
-usage() { printf 'Usage: appdev check | start [1-6] [--publish] [--recover] [--issues=N[,N...]] [--allow-opus] [--review-specialist=NAME] [--native-sandbox] [--native-metrics] | status [--github] | agents [--watch|--follow] | dashboard [--watch] [--github] | issues [--watch|--follow] [--today] | logs [--follow] [--raw] [--lines N] [--color auto|always|never] | stop | recover | test -- COMMAND [ARG...]\n       appdev --repo PATH {status|agents|dashboard|logs|issues} [OPTIONS]\nThe --repo selector is for monitoring only; PATH is a local application checkout.\nStop requests a graceful drain; it does not kill processes.\n'; }
+usage() { printf 'Usage: appdev check | start [1-6] [--publish] [--recover] [--issues=N[,N...]] [--allow-opus] [--unattended] [--hours=N] [--review-specialist=NAME] [--native-sandbox] [--native-metrics] | status [--github] | agents [--watch|--follow] | dashboard [--watch] [--github] | issues [--watch|--follow] [--today] | logs [--follow] [--raw] [--lines N] [--color auto|always|never] | stop | recover | test -- COMMAND [ARG...]\n       appdev --repo PATH {status|agents|dashboard|logs|issues} [OPTIONS]\nThe --repo selector is for monitoring only; PATH is a local application checkout.\nStop requests a graceful drain; it does not kill processes.\n'; }
 checkout=.
 if [[ ${1:-} == --repo ]]; then
   [[ $# -ge 3 && -n $2 ]] || die 'use appdev --repo PATH status|agents|dashboard|logs|issues [OPTIONS]'
@@ -30,7 +30,7 @@ case "$mode" in
   start)
     slots=3; publication=local; recovery=0; count_seen=0
     review_specialist=''; native_sandbox=0; native_metrics=0
-    allow_opus=0; issues=''
+    allow_opus=0; issues=''; unattended=0; hours=''
     valid_color "$color" || die 'APPDEV_COLOR must be auto, always or never'
     export APPDEV_COLOR="$color"
     for flag in "${@:2}"; do
@@ -39,6 +39,12 @@ case "$mode" in
         --publish) publication=publish ;;
         --recover) recovery=1 ;;
         --allow-opus) (( allow_opus == 0 )) || die 'duplicate --allow-opus'; allow_opus=1 ;;
+        --unattended) (( unattended == 0 )) || die 'duplicate --unattended'; unattended=1 ;;
+        --hours=*)
+          [[ -z $hours ]] || die 'duplicate --hours'
+          hours=${flag#*=}
+          [[ $hours =~ ^([1-9]|1[0-9]|2[0-4])$ ]] || die '--hours requires a whole number from 1 to 24'
+          ;;
         --issues=*)
           [[ -z $issues ]] || die 'duplicate --issues'
           issues=${flag#*=}
@@ -54,6 +60,8 @@ case "$mode" in
         *) die 'invalid start argument; see appdev help' ;;
       esac
     done
+    # Nobody is watching an unattended run, so it always has an end.
+    if (( unattended )) && [[ -z $hours ]]; then hours=8; fi
     if [[ $publication == publish && ( -n $review_specialist || $native_sandbox == 1 || $native_metrics == 1 ) ]]; then
       die 'native capability pilots currently require local publication mode'
     fi
@@ -518,7 +526,7 @@ case "$mode" in
     # record and release the transition lock before expensive worktree reads.
     flock -u 8
     exec 8>&-
-    if ! python3 -B "$guard" configure "$run" "$script_dir/appdev" "$root" "$publication" "$review_specialist" "$native_sandbox" "$native_metrics" "$allow_opus" "$issues"; then
+    if ! python3 -B "$guard" configure "$run" "$script_dir/appdev" "$root" "$publication" "$review_specialist" "$native_sandbox" "$native_metrics" "$allow_opus" "$issues" "$unattended" "$hours"; then
       printf '%s\n' 'Inventory or configuration failed; Claude was not launched.' > "$run/startup.error"
       rm -f -- "$run/startup.pending"
       die 'could not prepare pinned guard and worktree inventory; inspect recovery'
@@ -555,9 +563,9 @@ case "$mode" in
       subject="every issue in this run's scope ($scope)"; work="Work only issues $scope"
     fi
     if [[ $publication == local ]]; then
-      done_when="$subject is either prepared locally (committed on its own branch and tested through the launcher test wrapper) or blocked with recorded evidence, or an operator drain was acknowledged and all admitted work finished or checkpointed; and a final appdev checkpoint is recorded. Merging, pushing, pull requests, remote CI and verifying main are outside local mode and are not required for completion"
+      done_when="$subject is either prepared locally (committed on its own branch and tested through the launcher test wrapper) or blocked with recorded evidence, or a drain (operator stop or time limit) was acknowledged and all admitted work finished or checkpointed; and a final appdev checkpoint is recorded. Merging, pushing, pull requests, remote CI and verifying main are outside local mode and are not required for completion"
     else
-      done_when="$subject is merged with main verified, or blocked with recorded evidence (including pending CI or required human review), or an operator drain was acknowledged and all admitted work finished or checkpointed; and a final appdev checkpoint is recorded"
+      done_when="$subject is merged with main verified, or blocked with recorded evidence (including pending CI or required human review), or a drain (operator stop or time limit) was acknowledged and all admitted work finished or checkpointed; and a final appdev checkpoint is recorded"
     fi
     goal="/goal Completion condition ($publication publication mode): $done_when. The final report naming each issue, or each group of issues sharing one blocker, with its state is sufficient evidence; per-issue files and quotations are not required, and an action the session permissions deny is a blocker to report, not a reason to continue. $work under the appended master prompt and its \"This run\" section, using up to $slots isolated development slots, until this condition holds. Do not stop merely because one PR is opened or one worker finishes, and do not claim completion without evidence. The terminal report states the completion reason, exact commit and PR evidence, pending checks, blocked work and whether any worker is still active."
     brief="$run/brain-prompt.md"
@@ -575,6 +583,12 @@ case "$mode" in
       fi
       if (( allow_opus )); then
         printf -- '- Opus is enabled by the operator for this run only, as an exception: a description starting `critical:` with explicit model=opus, for a bounded Sonnet attempt that failed, or a hard design, concurrency, security or data-integrity decision where a wrong answer is expensive. State that evidence after the colon and in the work packet. Haiku stays the first choice and Sonnet the next; never use Opus for routine work.\n'
+      fi
+      if [[ -n $hours ]]; then
+        printf -- '- Time limit: %s hours. When it passes, the guard creates the drain marker; drain as described above. Do not start work that cannot reach a safe checkpoint in the remaining time.\n' "$hours"
+      fi
+      if (( unattended )); then
+        printf -- '- Unattended run: nobody will answer until it ends. Never ask a question or wait for a person. When an item needs approval, a decision, hardware or credentials, record it as blocked with the exact next step and continue with the next eligible item; end the run only when nothing eligible remains or the time limit drains it. Before implementing, run the required local gates on current main. If main already fails one, fix it first as a separate minimal change when the run scope allows, otherwise record the dependent items as blocked without spending work on them. This grants no extra authority: merge without human review only where the target repository written policy permits it for this kind of run, and meet every condition it states; otherwise leave a prepared branch for review.\n'
       fi
       if [[ -n $review_specialist ]]; then
         printf -- '- Native review pilot: for the first suitable prepared candidate before finalizing, dispatch the installed official `pr-review-toolkit:%s` agent directly via foreground Agent/Task (`subagent_type` exactly this name, `description` beginning `review:`, explicit `model: sonnet`). Give the exact SHA/diff and a read-only review task; do not invoke the toolkit fan-out command. Keep required independent general review, tests and scope. A specialist cannot replace a broader review it did not perform. If unavailable, denied, mismatched, or unobserved, report the pilot as blocked or unverified; never claim it ran or weaken the guards. No new agent after drain.\n' "$review_specialist"
@@ -597,11 +611,19 @@ case "$mode" in
     export CLAUDE_CODE_SUBAGENT_MODEL=haiku
     export CLAUDE_CODE_SUBAGENT_MODEL_FORCE=0
     printf 'Private logs: %s/activity.log and events.jsonl\n' "$run" >&2
+    inhibit=()
+    if (( unattended )); then
+      if command -v systemd-inhibit >/dev/null && systemd-inhibit --what=sleep:idle --mode=block true >/dev/null 2>&1; then
+        inhibit=(systemd-inhibit --what=sleep:idle --mode=block --who=appdev '--why=unattended AppDev run')
+      else
+        printf 'WARNING: cannot hold off system sleep; check power settings before leaving this run.\n' >&2
+      fi
+    fi
     set +e
     # Load only the target's project/local settings plus this run's settings:
     # the operator's user plugins, MCP servers, hooks and CLAUDE.md stay out
     # of the unattended session. Git-level hooks still apply to commits.
-    claude -p --model sonnet --effort "$effort" --permission-mode dontAsk \
+    "${inhibit[@]}" claude -p --model sonnet --effort "$effort" --permission-mode dontAsk \
       --setting-sources project,local --strict-mcp-config --settings "$run/settings.json" \
       --append-system-prompt-file "$brief" \
       --append-subagent-system-prompt "Work only on the Brain's assigned task in its verified worktree. Do not claim issues, change project status, publish PRs, merge, deploy, alter policy or spend resources. Use foreground commands only and use $APPDEV_LAUNCHER test -- COMMAND for every local test, from your worktree or as cd WORKTREE_PATH && $APPDEV_LAUNCHER test -- COMMAND. That must be the whole Bash call: no pipes, redirections, other commands or file edits around it. Keep other shell calls short and plain, since worktree isolation refuses compound commands it cannot verify. Read, Edit and Write files by their path inside your worktree, not the shared checkout; writes elsewhere may be denied. Do not start a full suite unless target policy requires it and Brain assigned it. Report exact scope, SHA, checks, failures, uncommitted changes and limitations; do not spawn nested agents." \
