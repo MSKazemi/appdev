@@ -500,6 +500,12 @@ class GuardTests(unittest.TestCase):
         self.assertEqual(failed.returncode, 1)
         self.assertEqual(subprocess.run([str(LAUNCHER), "test", "--", "true"], cwd=self.linked).returncode, 0)
 
+    def test_lock_survives_a_command_that_reuses_its_descriptor(self):
+        probe = 'exec 7>&-; if flock -n "$1" true; then exit 9; fi'
+        done = subprocess.run([str(LAUNCHER), "test", "--", "bash", "-c", probe, "probe",
+                               str(self.root / ".git/appdev/test.lock")], cwd=self.root)
+        self.assertEqual(done.returncode, 0)
+
     def test_busy_lock_says_the_command_did_not_run(self):
         ready = Path(self.temp.name) / "ready"
         program = "import sys,time; open(sys.argv[1],'w').close(); time.sleep(3)"

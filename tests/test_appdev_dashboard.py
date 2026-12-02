@@ -67,6 +67,41 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(D.checks_state([{"conclusion": "SUCCESS"}, {"status": "IN_PROGRESS"}]), "pending")
         self.assertEqual(D.checks_state([{"conclusion": "SKIPPED"}]), "none passed")
 
+    def test_gh_is_pinned_to_origin(self):
+        self.assertIsNone(D.command(self.root, "gh", "issue", "list"))  # no origin: unavailable
+        self.git("remote", "add", "origin", "git@github.com:me/fork.git")
+        self.git("remote", "add", "upstream", "https://github.com/up/stream")
+        self.assertEqual(D.origin_repository(self.root), "github.com/me/fork")
+        real = subprocess.run
+        seen = {}
+        def fake(argv, **kwargs):
+            if argv[0] != "gh":
+                return real(argv, **kwargs)
+            seen.update(kwargs["env"])
+            return subprocess.CompletedProcess(argv, 0, "[]", "")
+        with mock.patch.object(D.subprocess, "run", fake):
+            D.command(self.root, "gh", "issue", "list")
+        self.assertEqual(seen["GH_REPO"], "github.com/me/fork")
+
+    def test_odd_subjects_and_missing_sources(self):
+        self.commit("odd\u2028subject\x0cline")
+        subjects = [c["subject"] for c in D.commits(self.root, D.dt.date.today())]
+        self.assertTrue(any(x.startswith("odd") for x in subjects), subjects)
+        self.assertEqual(len(subjects), 3)
+        repo = {"open": [{"number": 99}], "pulls": None}
+        self.assertIsNone(D.ongoing([], False, [], repo))
+        self.assertIsNone(D.ongoing([], False, None, dict(repo, pulls=[])))
+        self.assertEqual(len(D.ongoing([99], True, [], repo)), 1)
+
+    def test_watch_survives_a_briefly_unknown_state(self):
+        states = iter(["UNKNOWN", "RUNNING", "UNKNOWN", "FINALIZED"])
+        with mock.patch.object(D, "lifecycle", lambda run: next(states)), mock.patch.object(D.time, "sleep"), \
+                mock.patch.object(sys, "argv", ["x", str(self.root), str(self.run_dir), "--watch"]), \
+                mock.patch("builtins.print"):
+            self.assertEqual(D.main(), 0)
+        self.assertIn("FINALIZED", (self.run_dir.parent / "dashboard.html").read_text())
+        self.assertRaises(StopIteration, next, states)
+
     def test_agents_now_and_run_facts(self):
         self.save("progress.json", {"last_activity": 1000, "agent_registry": {"version": 1,
             "brain": {"state": "WAITING", "first": 900, "last": 1000},

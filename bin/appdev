@@ -312,7 +312,10 @@ if [[ $mode == test ]]; then
     printf 'appdev: another local test still holds the lock after %s s; this command did not run. Retry when it finishes.\n' "$wait" >&2
     exit 75
   fi
-  exec "$@"
+  # Keep this process as a lock holder: the command may reuse descriptor 7.
+  rc=0
+  "$@" || rc=$?
+  exit "$rc"
 fi
 # Serialize start/stop transitions; the run lock remains held during Claude.
 exec 8>"$state/control.lock"
@@ -621,10 +624,13 @@ case "$mode" in
     export CLAUDE_CODE_SUBAGENT_MODEL=haiku
     export CLAUDE_CODE_SUBAGENT_MODEL_FORCE=0
     printf 'Private logs: %s/activity.log and events.jsonl\n' "$run" >&2
-    inhibit=()
     if (( unattended )); then
       if command -v systemd-inhibit >/dev/null && systemd-inhibit --what=sleep:idle --mode=block true >/dev/null 2>&1; then
-        inhibit=(systemd-inhibit --what=sleep:idle --mode=block --who=appdev '--why=unattended AppDev run')
+        # A side process, not a wrapper: systemd-inhibit closes inherited
+        # descriptors, and Claude must keep holding the run lock. It ends with
+        # this launcher.
+        systemd-inhibit --what=sleep:idle --mode=block --who=appdev '--why=unattended AppDev run' \
+          tail --pid="$$" -f /dev/null </dev/null >/dev/null 2>&1 8>&- 9>&- &
       else
         printf 'WARNING: cannot hold off system sleep; check power settings before leaving this run.\n' >&2
       fi
@@ -633,7 +639,7 @@ case "$mode" in
     # Load only the target's project/local settings plus this run's settings:
     # the operator's user plugins, MCP servers, hooks and CLAUDE.md stay out
     # of the unattended session. Git-level hooks still apply to commits.
-    "${inhibit[@]}" claude -p --model sonnet --effort "$effort" --permission-mode dontAsk \
+    claude -p --model sonnet --effort "$effort" --permission-mode dontAsk \
       --setting-sources project,local --strict-mcp-config --settings "$run/settings.json" \
       --append-system-prompt-file "$brief" \
       --append-subagent-system-prompt "Work only on the Brain's assigned task in its verified worktree. Do not claim issues, change project status, publish PRs, merge, deploy, alter policy or spend resources. Use foreground commands only and use $APPDEV_LAUNCHER test -- COMMAND for every local test, from your worktree or as cd WORKTREE_PATH && $APPDEV_LAUNCHER test -- COMMAND. That must be the whole Bash call: no pipes, redirections, other commands or file edits around it. Keep other shell calls short and plain, since worktree isolation refuses compound commands it cannot verify. Read, Edit and Write files by their path inside your worktree, not the shared checkout; writes elsewhere may be denied. Do not start a full suite unless target policy requires it and Brain assigned it. Report exact scope, SHA, checks, failures, uncommitted changes and limitations; do not spawn nested agents." \
