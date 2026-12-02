@@ -4,15 +4,15 @@ set -euo pipefail
 umask 077
 
 die() { printf 'appdev: %s\n' "$*" >&2; exit 1; }
-usage() { printf 'Usage: appdev check | start [1-6] [--publish] [--recover] [--issues=N[,N...]] [--allow-opus] [--review-specialist=NAME] [--native-sandbox] [--native-metrics] | status [--github] | agents [--watch|--follow] | issues [--watch|--follow] [--today] | logs [--follow] [--raw] [--lines N] [--color auto|always|never] | stop | recover | test -- COMMAND [ARG...]\n       appdev --repo PATH {status|agents|logs|issues} [OPTIONS]\nThe --repo selector is for monitoring only; PATH is a local application checkout.\nStop requests a graceful drain; it does not kill processes.\n'; }
+usage() { printf 'Usage: appdev check | start [1-6] [--publish] [--recover] [--issues=N[,N...]] [--allow-opus] [--review-specialist=NAME] [--native-sandbox] [--native-metrics] | status [--github] | agents [--watch|--follow] | dashboard [--watch] [--github] | issues [--watch|--follow] [--today] | logs [--follow] [--raw] [--lines N] [--color auto|always|never] | stop | recover | test -- COMMAND [ARG...]\n       appdev --repo PATH {status|agents|dashboard|logs|issues} [OPTIONS]\nThe --repo selector is for monitoring only; PATH is a local application checkout.\nStop requests a graceful drain; it does not kill processes.\n'; }
 checkout=.
 if [[ ${1:-} == --repo ]]; then
-  [[ $# -ge 3 && -n $2 ]] || die 'use appdev --repo PATH status|agents|logs|issues [OPTIONS]'
+  [[ $# -ge 3 && -n $2 ]] || die 'use appdev --repo PATH status|agents|dashboard|logs|issues [OPTIONS]'
   checkout=$2
   shift 2
   case "$1" in
-    status|agent|agents|logs|issues) ;;
-    *) die '--repo is supported only for status, agents (agent), logs and issues; run other commands from the target checkout' ;;
+    status|agent|agents|dashboard|logs|issues) ;;
+    *) die '--repo is supported only for status, agents (agent), dashboard, logs and issues; run other commands from the target checkout' ;;
   esac
   [[ -d "$checkout" ]] || die 'specified --repo path is not a directory'
   # Explicit selection must not silently resolve to another checkout through
@@ -71,6 +71,12 @@ case "$mode" in
     fi
     valid_color "$color" || die 'APPDEV_COLOR must be auto, always or never'
     ;;
+  dashboard)
+    dashboard_args=()
+    for flag in "${@:2}"; do
+      case "$flag" in --watch|--github) dashboard_args+=("$flag") ;; *) die 'dashboard accepts --watch and --github' ;; esac
+    done
+    ;;
   issues)
     issues_watch=0; issues_today=0
     for flag in "${@:2}"; do
@@ -107,7 +113,7 @@ case "$mode" in
 esac
 command -v git >/dev/null || die 'git is required'
 command -v flock >/dev/null || die 'flock is required (Linux/util-linux)'
-root=$(git -C "$checkout" rev-parse --show-toplevel 2>/dev/null) || die 'select a local application Git checkout: cd into it or use appdev --repo PATH status|agents|logs|issues'
+root=$(git -C "$checkout" rev-parse --show-toplevel 2>/dev/null) || die 'select a local application Git checkout: cd into it or use appdev --repo PATH status|agents|dashboard|logs|issues'
 common=$(git -C "$root" rev-parse --path-format=absolute --git-common-dir) || die 'cannot find the Git common directory'
 # Resolve a standard GitHub.com origin without printing credential-bearing URLs.
 repo_from_remote() {
@@ -282,7 +288,7 @@ invalid_run_message() {
 # its AppDev metadata. A start racing this check can be observed on retry.
 if [[ ! -e "$state" && ! -L "$state" ]]; then
   case "$mode" in
-    agents) no_run_message; exit 0 ;;
+    agents|dashboard) no_run_message; exit 0 ;;
     logs) no_run_message >&2; exit 1 ;;
   esac
 fi
@@ -400,6 +406,15 @@ case "$mode" in
     if (( run_rc == 1 )); then no_run_message; exit 0; fi
     command -v python3 >/dev/null && [[ -f "$agents" ]] || die 'Python 3 and appdev_agents.py are required'
     APPDEV_COLOR="$color" APPDEV_VIEW_ROOT="$root" exec python3 "$agents" "$run" "${watch_args[@]}"
+    ;;
+  dashboard)
+    run_rc=0
+    run=$(current_run) || run_rc=$?
+    exec 9>&- 8>&-
+    if (( run_rc == 2 )); then invalid_run_message; exit 1; fi
+    if (( run_rc == 1 )); then no_run_message; exit 0; fi
+    command -v python3 >/dev/null && [[ -f "$script_dir/appdev_dashboard.py" ]] || die 'Python 3 and appdev_dashboard.py are required'
+    PYTHONDONTWRITEBYTECODE=1 exec python3 "$script_dir/appdev_dashboard.py" "$root" "$run" "${dashboard_args[@]}"
     ;;
   logs)
     run_rc=0

@@ -5,6 +5,7 @@ Notable changes to AppDev. The project is an experimental alpha; versions follow
 ## [Unreleased]
 
 ### Added
+- `appdev dashboard [--watch] [--github]` writes a private, self-contained HTML overview of the current run: items needing attention, issue stages, workers, usage estimate, unmerged local branches and the final report. No server or new dependency.
 - `appdev start --issues=N[,N...]` limits a run's goal and instructions to the listed issues, for any target repository.
 - `appdev start --allow-opus` opts one run into a `critical:` dispatch class with `model: opus`. It stays off by default; the guard rejects it otherwise.
 - Local-only native capability pilots: `--review-specialist=NAME` selects one installed official PR Review Toolkit reviewer through the foreground Sonnet route; `--native-sandbox` requests strict native Bash sandbox settings; `--native-metrics` requests native metrics-only OTLP on loopback. No plugin installation or collector deployment is automated. Status distinguishes requests from verified capability use. Offline tests cover flag parsing, generated settings, model/role/drain admission and fake-CLI shutdown; real acceptance remains open in #6.

@@ -17,6 +17,7 @@ printf 'pass\n' > "$repo/bin/appdev_guard.py"
 printf 'pass\n' > "$repo/bin/appdev_monitor.py"
 printf '#!/usr/bin/env bash\nexit "${FAKE_TEST_RC:-0}"\n' > "$repo/tests/test_appdev.sh"
 printf 'pass\n' > "$repo/tests/test_appdev_guard.py"
+printf 'pass\n' > "$repo/tests/test_appdev_dashboard.py"
 cat > "$w/fake/gitleaks" <<'STUB'
 #!/usr/bin/env bash
 set -euo pipefail
