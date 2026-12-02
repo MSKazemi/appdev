@@ -4,6 +4,13 @@ Notable changes to AppDev. The project is an experimental alpha; versions follow
 
 ## [Unreleased]
 
+### Fixed
+- Long test suites were killed by Claude Code's 10-minute limit for one shell call; new runs raise the per-call maximum to 60 minutes and the default to 10.
+- Workers failed with exit 75 while another suite ran, because the test lock waited only 120 seconds. It now waits 480 (`APPDEV_TEST_LOCK_WAIT`) and says that the command did not run.
+- A Brain waiting on a foreground agent no longer decays to `UNKNOWN` while that agent keeps reporting.
+- A blocked GraphQL query in local mode now names allowed read commands.
+- Publish runs check required gates on `main` before building on it; a live run spent about 50 minutes before blocking on errors already there.
+
 ### Added
 - `appdev start --unattended` runs without waiting for a person (blocked items are recorded and skipped, 8-hour default limit, system sleep held off where permitted), and `--hours=N` drains any run through the session guard after a time limit. Target review and publication policy is unchanged. Not yet exercised in a live run.
 - `appdev dashboard [--watch] [--github]` writes a private, self-contained HTML overview of the current run: items needing attention, issue stages, workers, usage estimate, unmerged local branches and the final report. No server or new dependency.

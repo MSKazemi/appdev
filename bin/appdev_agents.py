@@ -81,6 +81,12 @@ class AgentRegistry:
             alerts.append(("ROUTING WARN", f"call={short(key)} requested={row['requested_model']}; "
                            "observed families=" + ", ".join(sorted(observed_families(row)))))
 
+    def keep_waiting_brain(self, key, now):
+        """A Brain waiting on a foreground agent is silent; its child's reports show it is still waiting."""
+        brain = self.data["brain"]
+        if key in self.pending.get("", {}) and brain["state"] == "WAITING":
+            brain["last"] = now
+
     def call(self, key, now):
         return self.data["calls"].setdefault(key, new_row(now))
 
@@ -155,6 +161,7 @@ class AgentRegistry:
     def consume(self, event, now=None):
         now = time.time() if now is None else now
         alerts = []
+        self.keep_waiting_brain(ident(event.get("parent_tool_use_id")), now)
         kind, subtype = ident(event.get("type")), ident(event.get("subtype"))
         parent = ident(event.get("parent_tool_use_id"))
         if kind == "system" and subtype in {"task_started", "task_progress", "task_updated", "task_notification"}:
@@ -245,6 +252,8 @@ class AgentRegistry:
                         tool_id, owner = parent, self.owners.get(parent)
                     else:
                         owner = parent
+                if owner is not None:
+                    self.keep_waiting_brain(owner, now)
                 if owner is not None and tool_id not in self.returned:
                     update(self.actor(owner, now), now, "ACTIVE", "Tool execution reported", name)
         elif kind == "user":

@@ -396,7 +396,8 @@ def attention(life, outcome, rows, pending):
         items.append("A requested model differs from the observed model.")
     if pending:
         local = sum(b["where"] != "pushed" for b in pending)
-        items.append(f"{len(pending)} local branches hold commits not on origin/main ({local} not pushed as shown).")
+        noun = "local branch holds" if len(pending) == 1 else "local branches hold"
+        items.append(f"{len(pending)} {noun} commits not on origin/main ({local} not pushed as shown).")
     return items
 
 

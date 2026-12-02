@@ -213,6 +213,10 @@ def configure(run, launcher, root, publication, review_specialist="", native_san
         "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS": "1",
         "CLAUDE_CODE_DISABLE_WORKFLOWS": "1",
         "CLAUDE_CODE_DISABLE_AGENT_VIEW": "1",
+        # Full suites and a wait for the shared test lock outlast Claude Code's
+        # default and 10-minute maximum for one foreground shell call.
+        "BASH_DEFAULT_TIMEOUT_MS": "600000",
+        "BASH_MAX_TIMEOUT_MS": "3600000",
         "CLAUDE_CODE_SUBAGENT_MODEL": "haiku",
         "CLAUDE_CODE_SUBAGENT_MODEL_FORCE": "0",
     }}
@@ -522,6 +526,8 @@ def pretool(data, run, launcher):
         if recognized_test(part):
             return deny(f"Run tests via {shlex.quote(str(launcher))} test -- <command> in the intended worktree")
         if local and remote_write(part):
+            if "graphql" in n:
+                return deny("Local-only run: GraphQL is blocked even for reads. Use gh issue view, gh pr view or a plain gh api GET.")
             return deny("Local-only run: retain changes locally; do not publish or mutate GitHub")
     return {}
 
