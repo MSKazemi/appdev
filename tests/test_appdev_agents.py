@@ -305,6 +305,17 @@ class MonitorSnapshotTests(unittest.TestCase):
                 self.assertEqual(saved.count("issue #2: blocked"), 1)
                 self.assertIn("longer earlier report is kept", (run / "activity.log").read_text())
 
+    def test_unpaired_surrogate_does_not_end_the_monitor(self):
+        script = Path(__file__).resolve().parents[1] / "bin" / "appdev_monitor.py"
+        with tempfile.TemporaryDirectory() as temp:
+            run = Path(temp)
+            data = (json.dumps({"type": "result", "subtype": "success", "result": "cut \ud83d"}) + "\n").encode()
+            done = subprocess.run([sys.executable, "-B", str(script), "stream", str(run)],
+                                  input=data, capture_output=True, timeout=20)
+            self.assertEqual(done.returncode, 0, done.stderr)
+            self.assertEqual((run / "final-report.md").read_text(), "cut ?\n")
+            self.assertEqual(json.loads((run / "progress.json").read_text())["events"], 1)
+
     def test_repeated_terminal_task_report_is_shown_once(self):
         sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "bin"))
         from appdev_monitor import Observer

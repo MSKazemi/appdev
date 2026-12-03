@@ -72,6 +72,49 @@ class GuardTests(unittest.TestCase):
         G.configure(self.run_dir, LAUNCHER, self.root, "publish")
         self.assertFalse(self.denied("Bash", command="gh pr create"))
 
+    def test_shell_reading_matches_bash(self):
+        hidden = (
+            "echo start # note <<'EOF'\ngit push origin main\nEOF",
+            "echo \"\nx <<'EOF'\n\"\ngit push origin main\nEOF",
+            "echo \"$(echo \" #x\")\"; git push origin main",
+            "bash<<'EOF'\ngit push origin main\nEOF",
+            "bash -o pipefail -c 'git push origin main'",
+            "bash --norc -c 'git push origin main'",
+            "env -u CI bash -c 'git push origin main'",
+            "bash -eo pipefail -c 'pytest -q | tail -5'",
+            "gh pr create\\\n --fill",
+            "cat <<EOF\n# $(git push origin main)\nEOF",
+            "git -C /tmp push", "git subtree push --prefix=x origin y", "uv run pytest",
+            "echo $(date)#; git push origin main", "echo $((1+1))#; git push origin main",
+            "cat <(true)#; git push origin main", "echo $(date)# && pytest -q",
+            "[[ x =~ (#|x) ]]; git push origin main", "bash -c 'echo $(date)#; git push origin main'",
+            "cat <<'END-1'\n5\" pipe\nEND-1\necho \" #\"; git push origin main",
+            "cat <<'END OF'\n5\" pipe\nEND OF\necho \" #\"; pytest -q",
+            "gh -X POST api repos/o/r/issues", "gh --method DELETE api repos/o/r", "gh -f title=x api repos/o/r/issues",
+            "git $NOFLAGS push origin main", "git ${GIT_FLAGS} push origin main", "git $EMPTY -C . push",
+            "git --attr-source HEAD push origin main", "git annex push",
+            "echo \"${x:-(}\" \" #\"; git push origin main\necho \")\" \"",
+            "make -C pip install test",
+            "declare -A m; m[issue #12]=x; git push origin main", "true[ # ]; git push origin main",
+            "cat <<E${x// #}; git push origin main", "echo `( #`; git push origin main",
+            "echo `echo $( #`; git push origin main", "git subrepo push lib", "git flow feature push",
+            "gh issue create --label api --title t",
+        )
+        for command in hidden:
+            self.assertTrue(self.denied("Bash", command=command), command)
+        ordinary = (
+            "ls src # what's here", "git stash push -m wip", "gh search issues update",
+            "gh issue list --search update", "pip install pytest", "ls node_modules/jest",
+            "command -v claude", "echo a#b '# not a comment'",
+            "cat > f <<'EOF'\ngit push origin main\nEOF",
+            "git commit -m \"$(cat <<'EOF'\nfix: don't push\nEOF\n)\"",
+            "echo \"${USER:-user's}\"\ncat > notes <<'EOF'\ngit push origin main\nEOF",
+            "n=3; x=$((1<<n))\ncat > notes <<'EOF'\ngit push later\nEOF",
+            "cat > f <<'END-1'\ngit push\nEND-1", "python -m pip install pytest", "gh pr view 3",
+        )
+        for command in ordinary:
+            self.assertFalse(self.denied("Bash", command=command), command)
+
     def test_nested_shell_payloads(self):
         # Shell -c payloads and command substitution are re-parsed, not opaque tokens.
         for command in ("bash -c 'git push origin main'", 'sh -c "gh pr create --fill"',

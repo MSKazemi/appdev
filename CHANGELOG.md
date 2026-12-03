@@ -5,6 +5,10 @@ Notable changes to AppDev. The project is an experimental alpha; versions follow
 ## [Unreleased]
 
 ### Fixed
+- Found by a full review: the session guard now reads comments, line continuations and quoting as the shell does, and inspects `bash -o NAME -c`, `bash --norc -c`, `env -u VAR bash -c` and `bash<<'EOF'`; each could hide a push or an unlocked test run.
+- The guard no longer denies local commands such as `git stash push`, `gh search`, `pip install pytest`, `ls node_modules/jest` or `command -v claude`.
+- An unpaired surrogate in the final report no longer crashes the monitor, and a carriage return in a commit subject no longer crashes the dashboard.
+- When a leftover process keeps the run lock, `status` and `start` name it.
 - `appdev status` now says when a run ended without an outcome (for example after a power-off) and that the next start needs `--recover`; it printed only `NOT_RUNNING`.
 - A short follow-up after a completion check, or a second result event, no longer erases the full report: `final-report.md` shows the newest text and keeps the longer earlier report below it.
 - Found by review: `dashboard --watch` no longer ends on a briefly unreadable run state; dashboard GitHub queries are pinned to `origin`; unusual commit subjects no longer crash it; a partial "ongoing" list is not shown as empty. The test lock is no longer released by a command that reuses its descriptor, and unattended runs hold off sleep from a side process so Claude keeps the run lock.

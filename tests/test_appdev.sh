@@ -314,6 +314,13 @@ expect_fail bash "$appdev" agents --unknown
 mv "$run1/outcome.json" "$run1/outcome.saved"
 [[ $(bash "$appdev" status) == NOT_RUNNING*'No outcome was recorded'*'start --recover'* ]]
 mv "$run1/outcome.saved" "$run1/outcome.json"
+# A leftover process holding the run lock is named instead of only reported.
+exec 6>"$state/run.lock"; flock -n 6
+sleep 30 & holder=$!
+exec 6>&-
+[[ $(bash "$appdev" status) == *"Lock held by process $holder (sleep)"* ]]
+[[ $(bash "$appdev" start 1 2>&1 || true) == *"Lock held by process $holder"*'another appdev launcher'* ]]
+kill "$holder"; wait "$holder" 2>/dev/null || true
 printf 'PASS cooperative stop and exit recording\n'
 cmp "$base/bin/appdev_guard.py" "$run1/runtime/bin/appdev_guard.py"
 if cmp -s "$install/AUTONOMOUS_DEVELOPMENT_MASTER_PROMPT.md" "$run1/runtime/AUTONOMOUS_DEVELOPMENT_MASTER_PROMPT.md"; then
