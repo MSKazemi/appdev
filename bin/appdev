@@ -356,8 +356,11 @@ case "$mode" in
   status)
     run_rc=0
     run=$(current_run) || run_rc=$?
+    unfinished=0
     if flock -n 9; then
       printf 'NOT_RUNNING\n'
+      # Sampled under the lock, so a launcher cannot be finalizing meanwhile.
+      [[ -z "$run" || -f "$run/outcome.json" ]] || unfinished=1
     elif [[ -n "$run" && -f "$run/exit-code" ]]; then
       if [[ -f "$run/outcome.json" ]]; then
         printf 'FINALIZED (launcher lock still held)\n'
@@ -381,6 +384,10 @@ case "$mode" in
     fi
     if [[ -n "$run" ]]; then
       printf '\n=== Launcher / run ===\nRun: %s\n' "$run"
+      if (( unfinished )); then
+        printf 'No outcome was recorded: the run ended without finalizing (for example a power-off or kill).\n'
+        printf 'Inspect appdev recover, confirm old writers are gone, then use start --recover.\n'
+      fi
       if [[ -f "$run/slots" ]]; then printf 'Developer slots: '; cat "$run/slots"; fi
       if [[ -f "$run/exit-code" ]]; then
         printf 'Claude exit code: '; cat "$run/exit-code"

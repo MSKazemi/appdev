@@ -5,6 +5,7 @@ Notable changes to AppDev. The project is an experimental alpha; versions follow
 ## [Unreleased]
 
 ### Fixed
+- `appdev status` now says when a run ended without an outcome (for example after a power-off) and that the next start needs `--recover`; it printed only `NOT_RUNNING`.
 - A short follow-up after a completion check, or a second result event, no longer erases the full report: `final-report.md` shows the newest text and keeps the longer earlier report below it.
 - Found by review: `dashboard --watch` no longer ends on a briefly unreadable run state; dashboard GitHub queries are pinned to `origin`; unusual commit subjects no longer crash it; a partial "ongoing" list is not shown as empty. The test lock is no longer released by a command that reuses its descriptor, and unattended runs hold off sleep from a side process so Claude keeps the run lock.
 - Long test suites were killed by Claude Code's 10-minute limit for one shell call; new runs raise the per-call maximum to 60 minutes and the default to 10.
