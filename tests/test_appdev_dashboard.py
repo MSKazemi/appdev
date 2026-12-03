@@ -145,6 +145,102 @@ class DashboardTests(unittest.TestCase):
         self.assertNotIn("Issues closed today (0)", failed)
         self.assertEqual([c["where"] for c in D.commits(self.root, D.dt.date.today())].count("local only"), 1)
 
+    def conflicting_branch(self):
+        (self.root / "a.txt").write_text("base\n")
+        self.git("add", "a.txt")
+        self.commit("base")
+        self.git("switch", "-q", "-c", "fix/7-clash")
+        (self.root / "a.txt").write_text("branch\n")
+        self.commit_all("clash")
+        self.git("switch", "-q", "-c", "integration/appdev-2026-12-01")
+        self.commit("combine")
+        self.git("switch", "-q", "main")
+        (self.root / "a.txt").write_text("main\n")
+        self.commit_all("main moves")
+        self.git("update-ref", "refs/remotes/origin/main", "HEAD")
+
+    def commit_all(self, message):
+        self.git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qam", message)
+
+    def test_views_needs_and_evidence(self):
+        self.conflicting_branch()
+        clash = self.git("rev-parse", "fix/7-clash").stdout.strip()
+        repo = {"open": [{"number": 12, "title": "Twelve"}, {"number": 7, "title": "Seven"}], "closed": [], "activity": [],
+                "pulls": [{"number": 40, "title": "fix #12", "headRefName": "fix/12-thing", "headRefOid": "0" * 40},
+                          {"number": 41, "title": "other", "headRefName": "feat/99-x", "isDraft": False}],
+                "details": {40: {"checks": "failed", "review": "none"}, 41: {"checks": "passed", "review": "none"}}}
+        self.save("checkpoint.json", {"note": f"fix/7-clash {clash[:8]} reviewed; integration/appdev-2026-12-01b passed"})
+        data = {}
+        page = D.render(self.root, self.run_dir, "RUNNING", repo=repo, github_age=30, data=data, now=D.time.time())
+        for view in ("overview", "board", "branches", "runs"):
+            self.assertIn(f"<section class=view id={view}>", page)
+        self.assertIn("GitHub read 30s ago", page)
+        kinds = {n["kind"]: n for n in data["needs"]}
+        self.assertEqual(kinds["Conflict"]["title"], "fix/7-clash conflicts with origin/main")  # integration branch skipped
+        self.assertIn("PR #40", kinds["Failing check"]["title"])
+        self.assertIn("PR #41", kinds["Review"]["title"])
+        self.assertIn("differs from PR #40", kinds["Diverged"]["title"])
+        order = [n["problem"] for n in data["needs"]]
+        self.assertEqual(order, sorted(order, reverse=True))  # problems first
+        self.assertTrue(all(n["evidence"] in D.EVIDENCE for n in data["needs"]))
+        board = data["board"]
+        self.assertEqual([c["issue"] for c in board["PR open"]], [12, 99])
+        self.assertEqual([c["issue"] for c in board["Prepared locally"]], [7])
+        self.assertEqual([b["evidence"] for b in board["Prepared locally"][0]["badges"]], ["Verified", "Claimed"])
+        self.assertEqual(board["Queued in this run"][0]["issue"], 1)
+        rows = {r["name"]: r for r in data["branches"]}
+        self.assertIsNone(rows["integration/appdev-2026-12-01"]["claim"])  # the 01b claim is another branch
+        self.assertEqual((rows["fix/7-clash"]["pr"], rows["fix/7-clash"]["checks"]), (None, "-"))
+        offline = {}
+        D.render(self.root, self.run_dir, "RUNNING", data=offline)
+        self.assertEqual(offline["branches"][0]["pr"], "unknown")
+        self.assertNotIn("Review", {n["kind"] for n in offline["needs"]})
+
+    def test_runs_view_reads_finished_runs(self):
+        old = self.run_dir.parent / "run.old"
+        old.mkdir()
+        (old / "config.json").write_text(json.dumps({"publication": "publish", "issues": [5]}))
+        (old / "outcome.json").write_text(json.dumps({"outcome": "RECOVERY_REQUIRED", "reasons": ["API error"]}))
+        (old / "final-report.md").write_text("report")
+        refused = {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "t", "is_error": True,
+                                                            "content": "Command timed out after 2m"}]}}
+        (old / "events.jsonl").write_text(json.dumps(refused) + "\n" + json.dumps(
+            {"type": "result", "duration_ms": 125000, "total_cost_usd": 2.5}) + "\n")
+        os.utime(old, (1, 1))
+        rows, friction = D.run_rows(self.run_dir.parent, self.run_dir, True)
+        self.assertEqual([r["run"] for r in rows], ["run.test", "run.old"])
+        self.assertEqual(rows[0]["outcome"], "running")
+        first = rows[1]
+        self.assertEqual((first["outcome"], first["why"], first["duration"], first["cost"], first["mode"]),
+                         ("RECOVERY_REQUIRED", "API error", "2m 5s", "$2.50", "publish · #5"))
+        self.assertTrue(first["report"].startswith("file://"))
+        self.assertEqual(friction["command timeouts"], 1)
+
+    def test_lock_holder_only_while_the_lock_is_open(self):
+        state = self.run_dir.parent
+        (state / "test.lock").touch()
+        holder = subprocess.Popen(["bash", "-c", 'exec 7<"$1"; sleep 30', "x", str(state / "test.lock")])
+        self.addCleanup(holder.kill)
+        (state / "test.holder").write_text(f"{holder.pid}\n100\nrun.test\n/x\npytest -q \n")
+        for _ in range(50):
+            if os.path.exists(f"/proc/{holder.pid}/fd/7"):
+                break
+            D.time.sleep(0.05)
+        self.assertEqual(D.lock_holder(state), {"pid": holder.pid, "started": 100, "run": "run.test", "command": "pytest -q"})
+        self.assertIn("Test lock held", D.render(self.root, self.run_dir, "RUNNING", now=160))
+        holder.kill()
+        holder.wait()
+        self.assertIsNone(D.lock_holder(state))
+
+    def test_json_is_written_privately_beside_the_page(self):
+        with mock.patch.object(D, "lifecycle", lambda run: "FINALIZED"), \
+                mock.patch.object(sys, "argv", ["x", str(self.root), str(self.run_dir)]), mock.patch("builtins.print"):
+            self.assertEqual(D.main(), 0)
+        target = self.run_dir.parent / "dashboard.json"
+        self.assertEqual(stat.S_IMODE(target.stat().st_mode), 0o600)
+        data = json.loads(target.read_text())
+        self.assertEqual((data["state"], data["branches"][0]["name"]), ("FINALIZED", "fix/12-thing"))
+
     def test_page_escapes_content_and_is_private(self):
         self.save("progress.json", {"tool_calls": 3, "tool_errors": 1, "agent_registry": {"version": 1, "calls": {
             "a": {"state": "RETURNED", "model": "claude-haiku-5-5", "requested_model": "haiku",
