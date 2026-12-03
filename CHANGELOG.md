@@ -5,6 +5,7 @@ Notable changes to AppDev. The project is an experimental alpha; versions follow
 ## [Unreleased]
 
 ### Added
+- `appdev branches` reports prepared local branches and `appdev retro` summarizes friction in past runs.
 - `appdev test --tail N -- COMMAND` prints the end of the output, saves all of it and keeps the exit status.
 - A recovery run receives a bounded private summary of the previous run.
 
