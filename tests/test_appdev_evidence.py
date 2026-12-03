@@ -116,10 +116,14 @@ class EvidenceTests(unittest.TestCase):
                         ["config", "-f", ".gitmodules", "submodule.leaf.ignore", "all"],
                         ["add", "-A"], ["-c", "user.name=T", "-c", "user.email=t@e.invalid", "commit", "-q", "-m", "nest"]):
             subprocess.run(["git", "-C", sub, *command], check=True, capture_output=True)
-        # Newer Git also skips an ignore=all submodule in add and commit.
-        override = ("-c", "submodule.sub.ignore=none")
-        self.git(*override, "add", "sub")
-        self.git(*override, "commit", "-q", "-m", "nested")
+        # Newer Git skips an ignore=all submodule in add and commit: record it directly.
+        tip = subprocess.run(["git", "-C", sub, "rev-parse", "HEAD"], check=True, capture_output=True, text=True).stdout.strip()
+        self.git("update-index", "--cacheinfo", f"160000,{tip},sub")
+        self.git("commit", "-q", "--allow-empty", "-m", "nested")
+        self.git("diff", "--exit-code", "--ignore-submodules=none", "HEAD", "--", ".gitmodules")
+        recorded = subprocess.run(["git", "-C", str(self.root), "rev-parse", "HEAD:sub"], check=True,
+                                  capture_output=True, text=True).stdout.strip()
+        self.assertEqual(recorded, tip)
         self.write("sub/leaf/changed", "x")
         self.appdev("test", "--", "true")
         self.assertIn("not clean", self.appdev("evidence").stdout)
