@@ -282,7 +282,7 @@ def shell_payload(tokens):
     return "" if script else None
 
 
-HEREDOC = re.compile(r"""<<(-?)[ \t]*(?:'([^'\n]+)'|"([^"\\$`\n]+)"|\\([^\s;&|<>()'"\\`]+)|([^\s;&|<>()'"\\`$]+))(?=[\s;&|<>()`]|$)""")
+HEREDOC = re.compile(r"""<<(-?)[ \t]*(?:'([^'\n]+)'|"([^"\\$`\n]+)"|\\([^\s;&|<>()'"\\`]+)|((?:[^\s;&|<>()'"\\`$]|\$(?![{(\[]))+))(?=[\s;&|<>()`]|$)""")
 # Inside "...", a ' in the word of ${name:-word} and its relatives is literal.
 DEFAULT_WORD = re.compile(r"\$\{!?[A-Za-z0-9_@*]+(?:\[[^]\n]*\])?:?[-=+?]")
 # A body is only data when its reader cannot run it: shells, eval/source and
@@ -351,8 +351,9 @@ def shell_text(command):
             i, word_start = i + 2, False
             continue
         if c == "`":
-            if context == "`":
-                stack.pop()
+            if "`" in stack:  # a backtick closes whatever was left open inside it
+                while stack.pop() != "`":
+                    pass
             else:
                 stack.append("`")
             out.append(c)
@@ -367,7 +368,8 @@ def shell_text(command):
         # Only after blanks or ; is # surely a comment: after ) < > ( | & it can
         # be literal, and keeping a real comment merely fails closed.
         if (c == "#" and word_start and context in (None, "(", "`") and "=~" not in "".join(out[line_start:])
-                and not re.search(r"\w\[[^]\n]*$", "".join(out[line_start:]))):  # array subscript
+                and not re.search(r"\w\[[^]\n]*$", "".join(out[line_start:]))  # array subscript
+                and not (re.search(r"\w\[", command[:i]) and re.search(r"\]\+?=", command[i:].split("\n", 1)[0]))):
             while i < n and command[i] != "\n" and not ("`" in stack and command[i] == "`"):
                 i += 1
             continue
@@ -562,12 +564,14 @@ def remote_write(tokens):
     if git_push(tokens):
         return True
     if "gh" in n:
-        words = list(operands(tokens[n.index("gh") + 1:], {"-R", "--repo"}))
+        words = list(operands(tokens[n.index("gh") + 1:], {"-R", "--repo", "-H", "--header", "-q", "--jq", "-t", "--template"}))
         nouns = {"issue", "pr", "run", "repo", "release", "workflow", "label", "project", "gist", "cache",
                  "ruleset", "secret", "variable"}
         if words[:1] in (["search"], ["status"]) or (words[:1] and words[0] in nouns
                                                       and words[1:2] in (["list"], ["view"], ["status"], ["checks"], ["diff"])):
             return False
+        if words[:2] in (["secret", "set"], ["variable", "set"], ["label", "clone"]):
+            return True
         # Flags such as -X POST may come before api; "--label api" is not that command.
         if "api" in n and not (words[:1] and words[0] in nouns):
             # Permit ordinary GET requests; GraphQL and requests with bodies are
