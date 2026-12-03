@@ -73,6 +73,14 @@ git status --short
 
 Prerequisites: Bash, modern Git (absolute git-common-dir support), util-linux flock, Python 3 (standard library only), gh, current Claude Code (conservative minimum 2.1.261) with native /goal in print mode, trusted application checkout, approved first-party subscription authentication and target-specific scoped permissions. Only standard GitHub.com HTTPS/SSH origins with a single matching fetch/push repository and default main are supported by this launcher. Configure the normal Claude Code permission allow/deny rules once for legitimate repository operations, tests, reading the drain marker and CI/PR management, in the target's `.claude/settings.json` (shared) or `.claude/settings.local.json` (personal). The session does not load user-level settings, so rules saved only at user scope do not apply (see [Session isolation](#session-isolation)). The launcher uses dontAsk, which denies unapproved calls rather than requesting routine interaction; it never uses bypassPermissions. Required GitHub approvals and unavailable permissions can still block a task. Inspect effective settings, provider and billing before starting. The preflight refuses any AppDev checkout as a target: by canonical name, by the presence of the AppDev prompt and guard files (forks and renames), and by sharing the installation's Git common directory. It also rejects common paid-provider environment overrides and checks the reported first-party subscription login, but is not a comprehensive provider/billing audit. Inspect effective settings and disable paid overage.
 
+The run's own commands (`test`, `checkpoint`, `ack`) live in a per-run copy of the launcher, so the target needs an allow rule for that directory, with the absolute path of its Git directory; `appdev check` prints it:
+
+```json
+{"permissions": {"allow": ["Bash(/home/you/my-app/.git/appdev/*)"]}}
+```
+
+The form ending in `/:*` does not match. This rule also admits `appdev test -- COMMAND` for any command the guard does not refuse. Sessions skip your user settings, so a commit attribution preference belongs in the target's settings or hooks too.
+
 Run the read-only preflight from the application checkout (start repeats it):
 ```bash
 ~/projects/appdev/bin/appdev check
@@ -167,7 +175,7 @@ The queue repeats one unattended run, each limited to the whole hours left, and 
 
 Each run gets a mode-0700 directory under `$TMPDIR` (default `/tmp`) that the session may Read, Write and Edit; nothing else becomes writable. It is removed after a verified run unless it holds a Git repository or worktree, and otherwise kept until you or the system clears it. Checked live with Claude Code 2.1.336: writes inside succeeded for the main session and a worker, writes outside were refused.
 
-`appdev test` records each command's result; `appdev evidence` lists the latest result of each command on the current commit when the tree was and is clean, the record is under 24 hours old and the worktree, host, tool, environment variables and lockfiles match. It is advisory: it never skips a test. Ignored files (other than the command itself), installed packages, services and time can differ without being detected.
+`appdev test` records each command's result; `appdev evidence` lists the latest result of each command on the current commit when the tree was and is clean, the record is under 24 hours old and the worktree, host, tool, environment variables and lockfiles match. It is advisory: it never skips a test. Ignored files (other than the command itself), installed packages, services and time can differ without being detected. Because environment variables count, records made inside a run usually do not match from your own shell.
 
 ### Dashboard
 

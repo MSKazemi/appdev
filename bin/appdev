@@ -343,6 +343,7 @@ preflight() {
   # Role and auth type are necessary, not sufficient, for actual token scopes or billing.
   printf 'PREFLIGHT_OK: %s (main, %s); Claude Code %s\n' "$repo" "$permission" "$version"
   printf 'Still verify effective Claude permissions, subscription/overage settings, Project scopes, CI and branch rules.\n'
+  printf 'Runs need the target permission rule "Bash(%s/appdev/*)"; without it tests and checkpoints are refused.\n' "$common"
   if [[ -n $(git -C "$root" status --porcelain) ]]; then
     printf 'WARNING: working tree has changes; preserve them and use isolated worktrees.\n' >&2
   fi

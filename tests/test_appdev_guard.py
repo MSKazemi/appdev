@@ -382,6 +382,15 @@ class GuardTests(unittest.TestCase):
             with self.subTest(command=command):
                 self.assertTrue(self.denied("Bash", command=command))
 
+    def test_handoff_action_summarizes_the_previous_run(self):
+        previous = self.run_dir.parent / "run.previous"
+        previous.mkdir()
+        (previous / "outcome.json").write_text('{"outcome": "RECOVERY_REQUIRED", "reasons": []}')
+        subprocess.run([sys.executable, "-B", G.__file__, "handoff", str(self.run_dir), str(previous)], check=True)
+        text = (self.run_dir / "previous-summary.md").read_text()
+        self.assertTrue(text.startswith("# Previous run run.previous"), text)
+        self.assertIn("Outcome: RECOVERY_REQUIRED", text)
+
     def test_handoff_summarizes_an_interrupted_run(self):
         previous = self.run_dir.parent / "run.previous"
         previous.mkdir()

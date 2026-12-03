@@ -1004,7 +1004,7 @@ def main():
             print("appdev runtime: " + str(exc), file=sys.stderr)
             return 2
     elif action == "handoff":
-        handoff(run, Path(argv[0]))
+        handoff(run, Path(argv[1]))
     elif action == "configure":
         if len(argv) == 4:
             configure(run, Path(argv[1]), Path(argv[2]), argv[3])
