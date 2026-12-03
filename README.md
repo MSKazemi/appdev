@@ -108,6 +108,25 @@ appdev start 2 --issues=12 --allow-opus  # also permit rare Opus escalation
 
 Scoped runs suit a large backlog where most items need people, hardware or approval. Routing stays Haiku first, then Sonnet. `--allow-opus` additionally admits `critical:` dispatches with `model: opus` for that run only; it uses more of your subscription quota. Scope is an instruction to the Brain, not a guard-enforced restriction.
 
+### Ship prepared work and clean up branches
+
+```bash
+appdev ship 2                            # commit finished work, push, open pull requests, merge
+appdev ship --branches=fix/a,feat/b      # only these local branches
+appdev ship --clean                      # then remove redundant local branches
+appdev ship --clean=remote               # ...and those on origin
+appdev clean                             # preview local cleanup; changes nothing
+appdev clean --yes --remote              # delete local and origin branches
+```
+
+`ship` is a publish run that claims no new issues: it takes work earlier runs left on local branches, brings it up to date, tests and reviews it, opens pull requests and waits for checks. It merges only where the target repository's own policy allows; otherwise the pull request stays open and the report names the approval needed.
+
+`clean` deletes a branch only on evidence that its changes reached the default branch: it is merged, it was squash- or rebase-merged, or a merged pull request had exactly that head. In doubt it stays. It also keeps `main`, `master`, `develop`, `gh-pages`, `release/*`, patterns added with `git config --add appdev.keep 'PATTERN'`, branches used by an open pull request, a rebase or a bisect, and checked-out branches. `--remote` also deletes branches on `origin`, whoever pushed them, so preview first; it leaves `origin` alone for forks or when open pull requests cannot be listed. `--worktrees` also removes worktrees of such branches, including their ignored files, but not worktrees that are locked, changed, mid-operation, hiding files from status or without a commit of their own.
+
+Every deleted tip is kept under `refs/appdev/deleted/` and logged in `.git/appdev/deleted-branches.log`; restore one with `git branch NAME COMMIT`. To discard these saved tips, delete the refs with `git update-ref -d`.
+
+`--clean` (with `ship` or `start --publish`) cleans local branches after a verified run that finished, not one that was stopped, timed out or blocked. It removes worktrees only under `.claude/worktrees/` and, with `--branches`, touches only those names. `--clean=remote` includes `origin`.
+
 ### Dashboard
 
 ```bash
