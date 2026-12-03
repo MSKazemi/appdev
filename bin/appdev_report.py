@@ -81,7 +81,8 @@ def claims(state, branch, head):
         note = load(run / "checkpoint.json").get("note")
         if not isinstance(note, str):
             continue
-        parts = [p.strip() for p in re.split(r";\s|\.\s", note) if branch in p or head[:8] in p]
+        named = re.compile(r"(?<![\w./-])(?:" + re.escape(branch) + "|" + re.escape(head[:8]) + r")(?![\w/-])")
+        parts = [p.strip() for p in re.split(r";\s|\.\s", note) if named.search(p)]
         if parts:
             return run.name, clean("; ".join(parts), 300)
     return None

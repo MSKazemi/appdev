@@ -4,6 +4,12 @@ Notable changes to AppDev. The project is an experimental alpha; versions follow
 
 ## [Unreleased]
 
+### Added
+- `appdev dashboard` has four views (overview, work board, branches and pull requests, runs), a *Needs you* list, the test-lock holder, pull request checks and review state, and Observed, Claimed or Verified labels on each status. It also writes the same data to a private `dashboard.json`.
+
+### Fixed
+- A checkpoint claim about one branch was also shown for any branch whose name it contained, such as `-03` for `-03b`.
+
 ## [0.5.1-alpha] - 2026-12-04
 
 ### Fixed
