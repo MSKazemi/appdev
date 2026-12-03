@@ -113,6 +113,19 @@ appdev start 2 --unattended --hours=8 --publish  # may also open and merge, with
 
 It grants no extra authority. Merging without human review happens only if the target repository's own written policy allows it; otherwise the run leaves prepared branches for you. Instructions are not enforcement, so protect `main` with required checks before leaving a publish run alone. AppDev does not restart a run that ends early, for example on a subscription usage limit or a failure.
 
+### What stops a local run from publishing
+
+The session guard reads shell commands and refuses recognized pushes and GitHub writes. It can be wrong, so local runs also change git's environment for the session: every push over SSH is refused whatever the URL looks like, and `pushInsteadOf` rules make pushes over HTTPS or the git protocol fail.
+
+This is a safety net with known gaps, not a hard limit:
+
+- A command that deliberately removes those environment variables is not stopped.
+- An HTTPS or git-protocol remote with an explicit `pushurl`, or covered by a longer `pushInsteadOf` rule of your own, can still be pushed to. AppDev warns at start about what it detects; remotes added during a run are not checked.
+- Tests that redirect an HTTPS URL to a local repository with `insteadOf` may find their pushes blocked.
+- `gh` and API writes are limited only by the guard and by your credential. `APPDEV_LOCAL_GH_TOKEN` gives a local run a read-only token you created as `GH_TOKEN`, but a command that unsets it can still use any login `gh` has stored.
+
+A real limit needs an account or session that holds no write credential. Publish runs are not changed.
+
 ### Monitor activity
 
 The default terminal display is now a concise timestamped activity feed. From another terminal in the same application checkout:

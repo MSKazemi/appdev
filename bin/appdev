@@ -352,6 +352,55 @@ except (OSError, ValueError):
     sys.exit(1)
 PY
 }
+# Local runs: let git itself refuse pushes, however the command was spelled.
+# This is configuration in the session's environment, so a command that
+# deliberately removes it, or any non-git GitHub write, is not stopped.
+block_pushes() {
+  local blocked='appdev-local-no-push://blocked/' index=${GIT_CONFIG_COUNT:-0} prefix remote url ssh quoted
+  local -a prefixes=(https:// http:// ssh:// git:// git@)
+  [[ $index =~ ^[0-9]{1,4}$ ]] || die 'GIT_CONFIG_COUNT is not a number'
+  # Exact remote URLs also cover other spellings, such as host aliases.
+  while read -r _ url; do
+    [[ -z $url ]] || prefixes+=("$url")
+  done < <(git -C "$root" config --get-regexp '^remote\..*\.url$' || true)
+  if git -C "$root" config --get-regexp '^url\..*\.pushinsteadof$' >/dev/null; then
+    printf 'WARNING: your git configuration has pushInsteadOf rules; a longer one can bypass the local push block for non-SSH URLs.\n' >&2
+  fi
+  for prefix in "${prefixes[@]}"; do
+    export "GIT_CONFIG_KEY_$index=url.$blocked.pushInsteadOf" "GIT_CONFIG_VALUE_$index=$prefix"
+    index=$((index + 1))
+  done
+  export GIT_CONFIG_COUNT=$index
+  # SSH pushes are refused by what they ask the server to run, so the URL's
+  # spelling does not matter. Fetches go to the operator's own SSH command.
+  ssh=${GIT_SSH_COMMAND:-$(git -C "$root" config core.sshCommand || true)}
+  if [[ -z $ssh ]]; then
+    if [[ -n ${GIT_SSH:-} ]]; then printf -v ssh '%q' "$GIT_SSH"; else ssh=ssh; export GIT_SSH_VARIANT="${GIT_SSH_VARIANT:-ssh}"; fi
+  fi
+  {
+    printf '#!/bin/sh\n'
+    printf 'for a; do case $a in *receive-pack*) echo "appdev: pushes are blocked in a local run" >&2; exit 1 ;; esac; done\n'
+    printf 'exec %s "$@"\n' "$ssh"
+  } > "$run/ssh-no-push" && chmod 700 "$run/ssh-no-push" || die 'could not prepare the local push block'
+  printf -v quoted '%q' "$run/ssh-no-push"
+  export GIT_SSH_COMMAND="$quoted"
+  # git ignores pushInsteadOf for an explicit pushurl: report what is left.
+  while IFS= read -r remote; do
+    while IFS= read -r url; do
+      case $url in
+        "$blocked"*|ssh://*) ;;
+        *://*) printf 'WARNING: git pushes to remote %s are NOT blocked for this local run (explicit pushurl or overriding rewrite).\n' "$remote" >&2 ;;
+        *:*) ;;  # host:path goes over SSH
+        *) printf 'WARNING: git pushes to remote %s are NOT blocked for this local run (local path).\n' "$remote" >&2 ;;
+      esac
+    done < <(git -C "$root" remote get-url --push --all "$remote")
+  done < <(git -C "$root" remote)
+  # A read-only credential limits gh while the session keeps this environment.
+  if [[ -n ${APPDEV_LOCAL_GH_TOKEN:-} ]]; then
+    export GH_TOKEN="$APPDEV_LOCAL_GH_TOKEN" GITHUB_TOKEN="$APPDEV_LOCAL_GH_TOKEN"
+    unset APPDEV_LOCAL_GH_TOKEN
+  fi
+}
 # A process left behind by a run keeps its inherited lock; name it.
 lock_holders() {
   local fd pid seen=' '
@@ -582,6 +631,7 @@ case "$mode" in
     export CLAUDE_CODE_DISABLE_AGENT_VIEW=1
     # Request optional observation events on supporting Claude Code versions.
     export CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS=1
+    if [[ $publication == local ]]; then block_pushes; fi
     # Release the transition lock before starting Claude so stop/status can run.
     flock -u 8
     exec 8>&-
