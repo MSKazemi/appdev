@@ -387,9 +387,9 @@ The launcher uses session-specific `--settings` with command hooks, without modi
 
 ## Contributing and license
 
-AppDev is an independent open-source project by Mohsen Seyedkazemi Ardebili. It is not affiliated with, sponsored by or endorsed by Anthropic or GitHub. Claude and Claude Code are trademarks of Anthropic; use of Claude Code is subject to its own terms.
+AppDev is an independent open-source project by Mohsen Seyedkazemi Ardebili. It is not affiliated with, sponsored by or endorsed by Anthropic, GitHub or AWS. Claude and Claude Code are trademarks of Anthropic; their services and CLI terms, including those for Claude Code, apply independently.
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) for the offline development workflow and [SECURITY.md](SECURITY.md) for vulnerability reporting and limitations. The prepared release uses the [Apache License 2.0](LICENSE), subject to maintainer confirmation of licensing rights before public distribution. AppDev is an independent project, not affiliated with or endorsed by Anthropic, GitHub or AWS. Their services and CLI terms apply independently.
+See [CONTRIBUTING.md](CONTRIBUTING.md) for the offline development workflow and [SECURITY.md](SECURITY.md) for vulnerability reporting and limitations. AppDev is licensed under the [Apache License 2.0](LICENSE); see [NOTICE](NOTICE).
 
 ## First live pilot checklist
 

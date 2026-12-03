@@ -4,6 +4,9 @@ Notable changes to AppDev. The project is an experimental alpha; versions follow
 
 ## [Unreleased]
 
+### Changed
+- Apache-2.0 is the confirmed license; added `NOTICE` and removed the outdated "prepared release" wording from the README.
+
 ## [0.5.0-alpha] - 2026-12-03
 
 ### Added
