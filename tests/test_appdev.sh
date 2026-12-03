@@ -788,3 +788,23 @@ grep -Fq 'pr-review-toolkit:pr-test-analyzer' "$pilot_run/brain-prompt.md"
 wait "$pid"; pid=''
 [[ $(bash "$appdev" --repo "$pilot_target" status) == *'Outcome: CHECKPOINT_RECORDED'* ]]
 printf 'PASS local native pilot configuration and cooperative fake-CLI drain\n'
+# The lock holder is named while it holds the lock, and a stale record is not.
+git init -q -b main "$work/holder"
+(
+  cd "$work/holder"
+  unset APPDEV_DRAIN_FILE
+  bash "$appdev" test -- bash -c ': > ready; for ((i=0;i<400;i++)); do [[ -f release ]] && exit 0; sleep 0.05; done' &
+  holder=$!
+  for ((i=0;i<200;i++)); do [[ -f ready ]] && break; sleep 0.05; done
+  rc=0; message=$(APPDEV_TEST_LOCK_WAIT=0 bash "$appdev" test -- true 2>&1) || rc=$?
+  [[ $rc == 75 && $message == *"Test lock held by process $holder "*'started outside a run'*"worktree: $work/holder"*'command: bash -c'* ]]
+  [[ $(stat -c %a .git/appdev/test.holder) == 600 ]]
+  [[ $(bash "$appdev" status) == *"Test lock held by process $holder "* ]]
+  : > release; wait "$holder"
+  [[ ! -e .git/appdev/test.holder ]]
+  printf '%s\n' 999999999 1 old /old stale-command > .git/appdev/test.holder
+  exec 6>>.git/appdev/test.lock; flock 6
+  message=$(APPDEV_TEST_LOCK_WAIT=0 bash "$appdev" test -- true 2>&1) || true
+  [[ $message == *'No current holder record'* && $message != *stale-command* ]]
+)
+printf 'PASS test lock holder is named and stale records are ignored\n'

@@ -305,6 +305,28 @@ class MonitorSnapshotTests(unittest.TestCase):
                 self.assertEqual(saved.count("issue #2: blocked"), 1)
                 self.assertIn("longer earlier report is kept", (run / "activity.log").read_text())
 
+    def test_error_ending_keeps_the_real_report_first(self):
+        script = Path(__file__).resolve().parents[1] / "bin" / "appdev_monitor.py"
+        report = "## Terminal report\n\n- issue #1: done\n- issue #2: blocked\n"
+        error = "API Error: Can't reach the API server (EAI_AGAIN)"
+        brain = lambda text: assistant(None, "claude-sonnet-5-5", {"type": "text", "text": text})
+        feedback = {"type": "user", "isSynthetic": True, "parent_tool_use_id": None,
+                    "message": {"content": [{"type": "text", "text": "Stop hook feedback:\nnot met"}]}}
+        failed = {"type": "result", "subtype": "success", "is_error": True, "result": error}
+        for events, expected_start in (([brain(report), feedback, brain(error), failed], "**This session ended on an error"),
+                                       ([brain(error), failed], error)):
+            with self.subTest(expected_start=expected_start), tempfile.TemporaryDirectory() as temp:
+                run = Path(temp)
+                data = "".join(json.dumps(e) + "\n" for e in events).encode()
+                done = subprocess.run([sys.executable, "-B", str(script), "stream", str(run)],
+                                      input=data, capture_output=True, timeout=20)
+                self.assertEqual(done.returncode, 0, done.stderr)
+                saved = (run / "final-report.md").read_text()
+                self.assertTrue(saved.startswith(expected_start), saved)
+                self.assertIn(error, saved)
+                self.assertTrue(json.loads((run / "progress.json").read_text())["api_error"])
+                self.assertIn(error, (run / "activity.log").read_text())
+
     def test_unpaired_surrogate_does_not_end_the_monitor(self):
         script = Path(__file__).resolve().parents[1] / "bin" / "appdev_monitor.py"
         with tempfile.TemporaryDirectory() as temp:
