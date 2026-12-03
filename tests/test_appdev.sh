@@ -729,6 +729,32 @@ rc=0; wait "$pid" || rc=$?; pid=''
 [[ $rc != 0 && ! -e "$startup_run/drain.request.ready" ]]
 [[ $(bash "$appdev" --repo "$startup_target" status) == NOT_RUNNING*'Claude was not launched.'* ]]
 printf 'PASS stop during slow startup inventory cancels before Claude admission\n'
+# ship is a publish run over prepared work; --clean runs only after verification.
+ship_target="$work/ship-target"
+git init -q -b main "$ship_target"
+git -C "$ship_target" -c user.name=Test -c user.email=test@example.invalid commit -q --allow-empty -m initial
+git -C "$ship_target" remote add origin https://github.com/example/test-app.git
+git -C "$ship_target" branch prepared
+for bad in 'ship --issues=1' 'ship --branches=a;b' 'start --clean' 'start --publish --branches=prepared' 'clean --force'; do
+  read -r -a words <<< "$bad"
+  if (cd "$ship_target"; bash "$appdev" "${words[@]}") > "$work/bad.log" 2>&1; then echo "accepted: $bad" >&2; exit 1; fi
+done
+if (cd "$ship_target"; bash "$appdev" ship --branches=missing) > "$work/bad.log" 2>&1; then exit 1; fi
+grep -q 'no local branch named missing' "$work/bad.log"
+(cd "$ship_target"; bash "$appdev" ship 1 --branches=prepared --clean) > "$work/ship.log" 2>&1 & pid=$!
+state="$ship_target/.git/appdev"
+ship_run=$(wait_ready)
+grep -Fq -- '/goal Completion condition (publish publication mode): every listed branch (prepared) is merged with main verified' "$ship_run/drain.request.args"
+grep -Fq -- '- Ship run: publish work that is already prepared' "$ship_run/brain-prompt.md"
+grep -Fq -- 'Ship scope: only the local branches prepared' "$ship_run/brain-prompt.md"
+[[ -s "$ship_run/runtime/bin/appdev_clean.py" ]]
+if (cd "$ship_target"; bash "$appdev" clean --yes) > "$work/bad.log" 2>&1; then exit 1; fi
+grep -q 'a run is active' "$work/bad.log"
+(cd "$ship_target"; bash "$appdev" stop) >/dev/null
+wait "$pid" || true; pid=''
+grep -q 'Cleanup skipped' "$work/ship.log"  # the operator stopped this run
+git -C "$ship_target" show-ref --verify --quiet refs/heads/prepared
+printf 'PASS ship scope, option checks and cleanup gating\n'
 # A separate fake-CLI pilot verifies the opt-in launch configuration; it
 # deliberately does not pretend to exercise bubblewrap or a real OTLP exporter.
 pilot_target="$work/native-pilot"
