@@ -108,6 +108,15 @@ appdev start 2 --issues=12 --allow-opus  # also permit rare Opus escalation
 
 Scoped runs suit a large backlog where most items need people, hardware or approval. Routing stays Haiku first, then Sonnet. `--allow-opus` additionally admits `critical:` dispatches with `model: opus` for that run only; it uses more of your subscription quota. Scope is an instruction to the Brain, not a guard-enforced restriction.
 
+### Reviewing prepared work and past runs
+
+```bash
+appdev branches [--github]   # local branches not yet in origin/main
+appdev retro [--runs N]      # friction in the latest runs (default 10)
+```
+
+Both are read-only. `branches` compares with `origin/main` as last fetched, trial-merges without writing to the repository and shows what the latest checkpoint claimed. `retro` counts refusals, permission denials, timeouts, lock waits and unreturned agent calls, and replays refused shell commands through the current guard. It prints no prompts, commands or file contents; keep its output private.
+
 ### Shared test lock
 
 `appdev test --tail N -- COMMAND` prints only the last N lines (1-999), saves the whole output privately beside the run and exits with the command status.

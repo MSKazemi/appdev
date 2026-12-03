@@ -4,7 +4,7 @@ set -euo pipefail
 umask 077
 
 die() { printf 'appdev: %s\n' "$*" >&2; exit 1; }
-usage() { printf 'Usage: appdev version | update [--check] [--main|--release] | check | start [1-6] [--publish] [--recover] [--issues=N[,N...]] [--allow-opus] [--unattended] [--hours=N] [--review-specialist=NAME] [--native-sandbox] [--native-metrics] [--clean[=remote]] | ship [1-6] [--branches=A[,B...]] [--clean[=remote]] [other start flags] | clean [--yes] [--remote] [--worktrees] | status [--github] | agents [--watch|--follow] | dashboard [--watch] [--github] | issues [--watch|--follow] [--today] | logs [--follow] [--raw] [--lines N] [--color auto|always|never] | stop | recover | test [--tail N] -- COMMAND [ARG...]\n       appdev --repo PATH {status|agents|dashboard|logs|issues} [OPTIONS]\nThe --repo selector is for monitoring only; PATH is a local application checkout.\nStop requests a graceful drain; it does not kill processes.\n'; }
+usage() { printf 'Usage: appdev version | update [--check] [--main|--release] | check | start [1-6] [--publish] [--recover] [--issues=N[,N...]] [--allow-opus] [--unattended] [--hours=N] [--review-specialist=NAME] [--native-sandbox] [--native-metrics] [--clean[=remote]] | ship [1-6] [--branches=A[,B...]] [--clean[=remote]] [other start flags] | clean [--yes] [--remote] [--worktrees] | status [--github] | agents [--watch|--follow] | dashboard [--watch] [--github] | issues [--watch|--follow] [--today] | logs [--follow] [--raw] [--lines N] [--color auto|always|never] | stop | recover | test [--tail N] -- COMMAND [ARG...] | branches [--github] | retro [--runs N]\n       appdev --repo PATH {status|agents|dashboard|logs|issues|branches|retro} [OPTIONS]\nThe --repo selector is for monitoring only; PATH is a local application checkout.\nStop requests a graceful drain; it does not kill processes.\n'; }
 # The installed command is a symlink; resolve it to find the other files.
 self=$(readlink -f -- "${BASH_SOURCE[0]}")
 install_dir=$(dirname -- "$(dirname -- "$self")")
@@ -25,7 +25,7 @@ if [[ ${1:-} == --repo ]]; then
   checkout=$2
   shift 2
   case "$1" in
-    status|agent|agents|dashboard|logs|issues) ;;
+    status|agent|agents|dashboard|logs|issues|branches|retro) ;;
     *) die '--repo is supported only for status, agents (agent), dashboard, logs and issues; run other commands from the target checkout' ;;
   esac
   [[ -d "$checkout" ]] || die 'specified --repo path is not a directory'
@@ -120,6 +120,18 @@ case "$mode" in
       case "$2" in --watch|--follow) watch_args=(--watch) ;; *) die 'agents accepts only --watch or --follow' ;; esac
     fi
     valid_color "$color" || die 'APPDEV_COLOR must be auto, always or never'
+    ;;
+  branches)
+    github=0
+    [[ $# -le 1 || ( $# -eq 2 && $2 == --github ) ]] || die 'branches accepts only --github'
+    [[ $# -le 1 ]] || github=1
+    ;;
+  retro)
+    retro_runs=10
+    if [[ $# -ne 1 ]]; then
+      [[ $# -eq 3 && $2 == --runs && $3 =~ ^[1-9][0-9]{0,2}$ ]] || die 'retro accepts only --runs N (1-999)'
+      retro_runs=$3
+    fi
     ;;
   dashboard)
     dashboard_args=()
@@ -323,6 +335,17 @@ monitor="$script_dir/appdev_monitor.py"
 agents="$script_dir/appdev_agents.py"
 guard="$script_dir/appdev_guard.py"
 state="$common/appdev"
+# Read-only reports: no locks and no run state is created.
+if [[ $mode == branches || $mode == retro ]]; then
+  command -v python3 >/dev/null && [[ -f "$script_dir/appdev_report.py" ]] || die 'Python 3 and appdev_report.py are required'
+  export PYTHONDONTWRITEBYTECODE=1
+  [[ $mode == branches ]] || exec python3 "$script_dir/appdev_report.py" retro "$state" "$retro_runs"
+  repo=''
+  if (( github )); then
+    remote=$(git -C "$root" remote get-url --all origin 2>/dev/null) && repo=$(repo_from_remote "$remote") || die 'branches --github needs a standard GitHub.com origin'
+  fi
+  exec python3 "$script_dir/appdev_report.py" branches "$root" "$common" "$state" "$repo"
+fi
 if [[ $mode == recover ]]; then
   exec python3 "$guard" inventory "$root"
 fi
