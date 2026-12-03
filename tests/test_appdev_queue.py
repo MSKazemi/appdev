@@ -22,6 +22,7 @@ plan = os.environ["FAKE_PLAN"].split(",")
 reason = plan[min(count, len(plan)) - 1]
 run = state / f"run.{count}"
 run.mkdir()
+(run / "queue-id").write_text(os.environ["APPDEV_QUEUED"])
 (state / "current").write_text(run.name)
 outcome = "RECOVERY_REQUIRED" if reason == "bad" else "CHECKPOINT_RECORDED"
 (run / "outcome.json").write_text(json.dumps({"outcome": outcome, "checkpoint_reason": reason}))
@@ -57,12 +58,13 @@ class QueueTests(unittest.TestCase):
         path = self.state / "calls"
         return path.read_text().splitlines() if path.exists() else []
 
-    def interrupted(self):
+    def interrupted(self, owned=True):
         """As left by a power cut during a run."""
         data = json.loads((self.state / "queue.json").read_text())
         data.update(state="running", boot_id="one", run_before="")
         (self.state / "queue.json").write_text(json.dumps(data))
         (self.state / "run.cut").mkdir(exist_ok=True)
+        (self.state / "run.cut/queue-id").write_text(data["id"] if owned else "someone-else")
         (self.state / "current").write_text("run.cut")
 
     def test_repeats_until_a_run_needs_a_person(self):
@@ -113,6 +115,23 @@ class QueueTests(unittest.TestCase):
         (self.state / "current").write_text("run.cut")
         self.boot.write_text("three")
         self.assertIn("already recovered once", self.queue("run").stdout)
+
+    def test_a_foreign_run_is_never_recovered(self):
+        self.add("1")
+        self.interrupted(owned=False)
+        self.boot.write_text("two")
+        self.assertIn("not started by this queue", self.queue("run").stdout)
+        self.assertEqual(self.calls(), [])
+
+    def test_a_recorded_ending_still_applies_after_an_interruption(self):
+        for outcome, expected in (({"outcome": "CHECKPOINT_RECORDED", "checkpoint_reason": "blocked"}, "blocked"),
+                                  ({"outcome": "RECOVERY_REQUIRED"}, "not verified"),
+                                  ({"outcome": "CHECKPOINT_RECORDED", "checkpoint_reason": "finished"}, "short run")):
+            self.add("1")
+            self.interrupted()
+            (self.state / "run.cut/outcome.json").write_text(json.dumps(dict(outcome, time=0)))
+            self.assertIn(expected, self.queue("run", minimum="600").stdout)
+        self.assertEqual(self.calls(), [])
 
     def test_a_stop_marker_starts_nothing(self):
         self.add()

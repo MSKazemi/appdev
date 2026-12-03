@@ -8,6 +8,7 @@ import fcntl
 import json
 import os
 from pathlib import Path
+import secrets
 import subprocess
 import sys
 import time
@@ -67,7 +68,7 @@ def locked(path):
 def add(state, until, recover, words):
     if (state / QUEUE).exists() and locked(state / LOCK):
         raise ValueError("a queue is running; stop it first")
-    save(state, {"words": words, "until": parse_until(until), "recover_after_reboot": recover,
+    save(state, {"id": secrets.token_hex(8), "words": words, "until": parse_until(until), "recover_after_reboot": recover,
                  "state": "idle", "recovered": False, "runs": 0, "note": ""})
     (state / STOP).unlink(missing_ok=True)
     print("Queued: " + " ".join(words) + f", repeating until {until}. Start it with: appdev queue run")
@@ -112,13 +113,35 @@ def finish(state, queue, note, code=0):
     return code
 
 
+def minimum_seconds():
+    return int(os.environ.get("APPDEV_QUEUE_MIN_SECONDS", "600"))
+
+
+def verdict(run, outcome, elapsed, code=0):
+    """(note, exit status) when a recorded run ends the queue, else None."""
+    if code or outcome.get("outcome") != "CHECKPOINT_RECORDED":
+        return f"{run} was not verified (exit {code}); inspect appdev status", 1
+    if outcome.get("checkpoint_reason") == "blocked":
+        return f"{run} reported it is blocked", 0
+    if elapsed < minimum_seconds():
+        return f"{run} ended after {int(elapsed)} s; not repeating such a short run", 0
+    return None
+
+
 def resume(state, root, queue):
-    """After the runner itself was interrupted: continue, recover once, or wait."""
+    """After the runner itself was interrupted: (recover, stop verdict)."""
     run = current_run(state)
     if run == queue.get("run_before"):
         return False, None  # no run had been created
-    if load(state / run / "outcome.json").get("outcome") == "CHECKPOINT_RECORDED":
-        return False, None
+    try:
+        owner = (state / run / "queue-id").read_text().strip()
+    except OSError:
+        owner = ""
+    if owner != queue.get("id"):
+        return False, (f"{run} was not started by this queue; inspect it, then add the queue again", 1)
+    outcome = load(state / run / "outcome.json")
+    if outcome:
+        return False, verdict(run, outcome, outcome.get("time", 0) - queue.get("started", 0))
     why = None
     if not queue.get("recover_after_reboot"):
         why = "automatic recovery was not enabled"
@@ -131,7 +154,7 @@ def resume(state, root, queue):
     elif processes_inside(root):
         why = "processes are working in the repository's worktrees"
     if why:
-        return False, f"a run was interrupted and {why}; inspect appdev recover, then add the queue again"
+        return False, (f"a run was interrupted and {why}; inspect appdev recover, then add the queue again", 1)
     return True, None
 
 
@@ -150,13 +173,12 @@ def run_queue(state, root, launcher):
             return 0
         recover = False
         if queue.get("state") == "running":
-            recover, problem = resume(state, root, queue)
-            if problem:
-                return finish(state, queue, problem, 1)
+            recover, ended = resume(state, root, queue)
+            if ended:
+                return finish(state, queue, *ended)
             if recover:
                 queue["recovered"] = True
                 print("Recovering once after a reboot.")
-        minimum = int(os.environ.get("APPDEV_QUEUE_MIN_SECONDS", "600"))
         while True:
             if (state / STOP).exists():
                 return finish(state, queue, "operator stop")
@@ -164,7 +186,7 @@ def run_queue(state, root, launcher):
             if hours < 1:
                 return finish(state, queue, "end time reached (less than one hour left)")
             before = current_run(state)
-            queue.update(state="running", boot_id=boot_id(), run_before=before)
+            queue.update(state="running", boot_id=boot_id(), run_before=before, started=time.time())
             save(state, queue)  # before launching, so a power cut is noticed
             words = queue["words"]
             command = [str(launcher), *words, *([] if "--unattended" in words else ["--unattended"]), f"--hours={hours}"]
@@ -172,7 +194,7 @@ def run_queue(state, root, launcher):
                 command.append("--recover")
                 recover = False
             started = time.monotonic()
-            code = subprocess.run(command, cwd=root, env=dict(os.environ, APPDEV_QUEUED="1")).returncode
+            code = subprocess.run(command, cwd=root, env=dict(os.environ, APPDEV_QUEUED=queue["id"])).returncode
             elapsed = time.monotonic() - started
             run = current_run(state)
             if (state / STOP).exists():
@@ -180,13 +202,9 @@ def run_queue(state, root, launcher):
             if run == before:
                 return finish(state, queue, f"the run could not start (exit {code})", 1)
             queue["runs"] += 1
-            outcome = load(state / run / "outcome.json")
-            if code or outcome.get("outcome") != "CHECKPOINT_RECORDED":
-                return finish(state, queue, f"{run} was not verified (exit {code}); inspect appdev status", 1)
-            if outcome.get("checkpoint_reason") == "blocked":
-                return finish(state, queue, f"{run} reported it is blocked")
-            if elapsed < minimum:
-                return finish(state, queue, f"{run} ended after {int(elapsed)} s; not repeating such a short run")
+            ended = verdict(run, load(state / run / "outcome.json"), elapsed, code)
+            if ended:
+                return finish(state, queue, *ended)
             queue["state"] = "idle"
             save(state, queue)
 

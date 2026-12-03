@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import platform
+import re
 import shutil
 import subprocess
 import sys
@@ -25,26 +26,62 @@ def git(root, *args):
 
 def snapshot(root):
     """HEAD, and whether the files git can vouch for match it exactly."""
-    clean = (not git(root, "status", "--porcelain", "--untracked-files=all").strip()
-             and not any(x[:1] == "S" or x[:1].islower() for x in git(root, "ls-files", "-v").split("\n")))
+    status = "git status --porcelain --untracked-files=all --ignore-submodules=none"
+    def everywhere(command):  # in every nested submodule, whatever its parent ignores
+        return git(root, "submodule", "foreach", "--quiet", "--recursive", command)
+    marks = git(root, "ls-files", "-v") + everywhere("git ls-files -v")
+    clean = (not (git(root, *status.split()[1:]) + everywhere(status)).strip()
+             and not any(x[:1] == "S" or x[:1].islower() for x in marks.split("\n")))
     return {"head": git(root, "rev-parse", "HEAD").strip(), "clean": clean}
 
 
+# Variables that differ between sessions or commands without changing a test.
+# Whole names or a prefix ending in "_": TERMINATE_EARLY is not a terminal.
+VOLATILE = re.compile(r"(?:APPDEV|CLAUDE|OTEL|XDG_SESSION)_\w+|CLAUDECODE|"
+                      r"SSH_(?:AUTH_SOCK|AGENT_PID|CLIENT|CONNECTION|TTY|ASKPASS)|GIT_SSH(?:_COMMAND|_VARIANT)?|"
+                      r"TERM|TERM_PROGRAM(?:_VERSION)?|TERM_SESSION_ID|BASH_(?:DEFAULT|MAX)_TIMEOUT_MS|"
+                      r"PWD|OLDPWD|SHLVL|_|COLUMNS|LINES|AI_AGENT|TRACEPARENT|GH_TOKEN|GITHUB_TOKEN|"
+                      r"DISPLAY|WAYLAND_DISPLAY|WINDOWID|DBUS_SESSION_BUS_ADDRESS|INVOCATION_ID|JOURNAL_STREAM")
+PUSH_BLOCK = "url.appdev-local-no-push://"
+
+
+def comparable_environment(environ):
+    """Without volatile names and the Git config entries a local run injects."""
+    kept = {k: v for k, v in environ.items() if not VOLATILE.fullmatch(k) and not k.startswith("GIT_CONFIG_")}
+    kept.update({k: v for k, v in environ.items() if k.startswith("GIT_CONFIG_")
+                 and not re.fullmatch(r"GIT_CONFIG_(?:COUNT|KEY_\d+|VALUE_\d+)", k)})
+    try:
+        count = int(environ.get("GIT_CONFIG_COUNT", "0"))
+    except ValueError:
+        count = 0
+    pairs = [(environ.get(f"GIT_CONFIG_KEY_{n}", ""), environ.get(f"GIT_CONFIG_VALUE_{n}", "")) for n in range(min(count, 1000))]
+    kept["git config from environment"] = json.dumps([p for p in pairs if not p[0].startswith(PUSH_BLOCK)])
+    return kept
+
+
+def environment():
+    return hashlib.sha256(json.dumps(sorted(comparable_environment(os.environ).items())).encode()).hexdigest()
+
+
 def fingerprint(root, cwd, argv):
-    """What can differ although the commit does not: host, tool, lockfiles."""
-    where = Path(root) / cwd
+    """What can differ although the commit does not: place, host, tool, environment, lockfiles."""
+    top = Path(root).resolve()
+    where = top / cwd
     found = shutil.which(argv[0]) if os.sep not in argv[0] else str(where / argv[0])
     tool = argv[0]
     if found:
         path = Path(found).resolve()
-        if Path(root).resolve() not in path.parents:  # inside the tree, HEAD covers it
-            try:
+        try:
+            if top in path.parents:  # it may be ignored, so compare its content
+                tool = f"{path}:{hashlib.sha256(path.read_bytes()).hexdigest()}"
+            else:
                 info = path.stat()
                 tool = f"{path}:{info.st_size}:{info.st_mtime_ns}"
-            except OSError:
-                tool = f"{path}:missing"
-    parts = [platform.platform(), platform.python_version(), tool, os.environ.get("VIRTUAL_ENV", "")]
-    for directory in sorted({Path(root), where}):
+        except OSError:
+            tool = f"{path}:unreadable"
+    # The worktree itself counts: ignored files differ from one to another.
+    parts = [str(top), platform.platform(), platform.python_version(), tool, environment()]
+    for directory in sorted({top, where}):
         for name in LOCKFILES:
             try:
                 parts.append(name + ":" + hashlib.sha256((directory / name).read_bytes()).hexdigest())
@@ -101,7 +138,7 @@ def matching(state, root, now=None):
 
 def show(state, root):
     current, rows = matching(state, root)
-    print(f"Test evidence for {current['head'][:12]} (advisory; required gates still run fresh)")
+    print(f"Test evidence for {current['head'][:12]} (advisory; ignored files and outside services are not compared; required gates still run fresh)")
     if not current["clean"]:
         print("The worktree is not clean: no earlier evidence applies.")
     elif not rows:
