@@ -4,6 +4,10 @@ Notable changes to AppDev. The project is an experimental alpha; versions follow
 
 ## [Unreleased]
 
+### Added
+- `appdev ship [--branches=...]` publishes work already prepared on local branches: commit, push, pull request and merge within target policy.
+- `appdev clean [--yes] [--remote] [--worktrees]` previews or deletes branches whose content the default branch already holds, recording every deleted tip; `--clean[=remote]` runs it after a verified publish run that finished.
+
 ### Fixed
 - The guard no longer refuses the read-only listings `tmux ls`, `tmux list-sessions`, `screen -ls` and `screen -list`, which a recovering run uses to look for leftover sessions.
 - The run prompt now warns that an unchanged isolated worktree can be removed when its worker returns.
