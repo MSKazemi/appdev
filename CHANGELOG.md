@@ -4,6 +4,9 @@ Notable changes to AppDev. The project is an experimental alpha; versions follow
 
 ## [Unreleased]
 
+### Installation
+- `install.sh` installs AppDev for the current user; `appdev version` and `appdev update [--check] [--main|--release]` show and update the installed version.
+
 ### Security
 - Local runs also configure git, through the session environment, to refuse SSH pushes and rewrite HTTPS and git-protocol push URLs, as a safety net for commands the guard misreads. It has documented gaps and is not a hard limit. `APPDEV_LOCAL_GH_TOKEN` optionally gives a local run an operator-supplied read-only GitHub token.
 

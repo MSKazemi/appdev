@@ -10,7 +10,7 @@ Use Linux with Bash, modern Git, Python 3 and util-linux flock. Offline tests su
 bash scripts/check-release.sh --offline
 bash tests/test_release_check.sh
 # Static analysis, using the versions CI pins:
-shellcheck --severity=warning bin/appdev tests/*.sh scripts/*.sh
+shellcheck --severity=warning bin/appdev install.sh tests/*.sh scripts/*.sh
 uvx --from ruff==0.17.6 ruff check bin tests
 ```
 

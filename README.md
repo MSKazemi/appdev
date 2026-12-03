@@ -36,15 +36,30 @@ flowchart TD
 
 This diagram describes the intended operating workflow; it does not imply hard isolation or guaranteed model concurrency.
 
-## Quick start on an existing Linux development VM
+## Install and update
 
-Install/update the shared repository once, outside your application:
+Linux, for your user only (no `sudo`). Read the script before running it:
+
 ```bash
-mkdir -p ~/projects
-git clone https://github.com/MSKazemi/appdev.git ~/projects/appdev
-# If already cloned, update it:
-git -C ~/projects/appdev pull --ff-only origin main
+curl -fsSLo appdev-install.sh https://raw.githubusercontent.com/MSKazemi/appdev/main/install.sh
+less appdev-install.sh
+bash appdev-install.sh            # follow releases; add --main to follow the main branch
 ```
+
+It clones AppDev into `~/.local/share/appdev` and links `~/.local/bin/appdev`.
+
+```bash
+appdev version                    # what is installed, and where
+appdev update --check             # is there a newer version?
+appdev update                     # install it
+appdev update --main              # switch to unreleased changes (--release switches back)
+```
+
+Updates never run by themselves. They refuse to overwrite local changes in the installation, and runs already started keep their own pinned copy; do not update while a run is still starting. To uninstall, remove `~/.local/bin/appdev` and `~/.local/share/appdev`. Run history stays in each application's `.git/appdev/`.
+
+To develop AppDev itself, clone the repository and run `./bin/appdev`; update that checkout with `git pull`.
+
+## Quick start on an existing Linux development VM
 
 From the intended application checkout (not the AppDev checkout), verify CLI version, authentication, remote and working state:
 ```bash
