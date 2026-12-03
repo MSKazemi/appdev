@@ -5,6 +5,9 @@ Notable changes to AppDev. The project is an experimental alpha; versions follow
 ## [Unreleased]
 
 ### Added
+- Each run gets a private scratch directory outside the checkout that its workers may write; it is removed after a verified run.
+- The test wrapper records results per commit; `appdev evidence` lists those still applying to the clean HEAD. It never skips a test.
+- `appdev queue add --until HH:MM` repeats an unattended run, survives a reboot and can recover once if enabled; `appdev queue unit` prints a systemd user unit.
 - `appdev branches` reports prepared local branches and `appdev retro` summarizes friction in past runs.
 - `appdev test --tail N -- COMMAND` prints the end of the output, saves all of it and keeps the exit status.
 - A recovery run receives a bounded private summary of the previous run.

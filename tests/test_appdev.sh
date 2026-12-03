@@ -7,6 +7,7 @@ export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
 base=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
 appdev="$base/bin/appdev"
 work=$(mktemp -d)
+mkdir "$work/tmp"; export TMPDIR="$work/tmp"  # run scratch directories stay inside the fixture
 pid=''
 cleanup() {
   if [[ -n "$pid" ]]; then kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true; fi
@@ -749,14 +750,42 @@ grep -Fq -- 'start no new backlog branches' "$ship_run/drain.request.args"
 if grep -Fq -- '- Earlier verified run:' "$ship_run/brain-prompt.md"; then exit 1; fi  # no earlier run
 grep -Fq -- '- Ship run: publish work that is already prepared' "$ship_run/brain-prompt.md"
 grep -Fq -- 'Ship scope: only the local branches prepared' "$ship_run/brain-prompt.md"
-[[ -s "$ship_run/runtime/bin/appdev_clean.py" ]]
+[[ -s "$ship_run/runtime/bin/appdev_clean.py" && -s "$ship_run/runtime/bin/appdev_evidence.py" ]]
+scratch=$(cat "$ship_run/scratch")
+[[ -d $scratch && $(stat -c %a "$scratch") == 700 && $scratch/ != "$ship_target"/* ]]
+python3 - "$ship_run/settings.json" "$scratch" <<'PY'
+import json, sys
+allow = json.load(open(sys.argv[1]))["permissions"]["allow"]
+assert allow == [f"{tool}(/{sys.argv[2]}/**)" for tool in ("Read", "Write", "Edit")], allow
+PY
+grep -Fq -- "- Scratch directory: $scratch" "$ship_run/brain-prompt.md"
+grep -Fq -- "private scratch directory $scratch" "$ship_run/drain.request.args"
 if (cd "$ship_target"; bash "$appdev" clean --yes) > "$work/bad.log" 2>&1; then exit 1; fi
 grep -q 'a run is active' "$work/bad.log"
 (cd "$ship_target"; bash "$appdev" stop) >/dev/null
 wait "$pid" || true; pid=''
 grep -q 'Cleanup skipped' "$work/ship.log"  # the operator stopped this run
+if grep -q 'Scratch files kept' "$work/ship.log"; then [[ -d $scratch ]]; rm -rf -- "$scratch"; else [[ ! -e $scratch ]]; fi
 git -C "$ship_target" show-ref --verify --quiet refs/heads/prepared
 printf 'PASS ship scope, option checks and cleanup gating\n'
+for bad in 'queue add' 'queue add --until 23:00 --hours=2' 'queue add --until 23:00 --recover' 'queue add --until 23:00 --clean' 'queue add --until nonsense' 'queue frob'; do
+  read -r -a words <<< "$bad"
+  if (cd "$ship_target"; bash "$appdev" "${words[@]}") > "$work/bad.log" 2>&1; then echo "accepted: $bad" >&2; exit 1; fi
+done
+later=$(date -d '+3 hours' '+%Y-%m-%d %H:%M')
+(cd "$ship_target"; bash "$appdev" queue add --until "$later" ship --branches=prepared) > "$work/queue.log"
+(cd "$ship_target"; bash "$appdev" queue status) > "$work/queue.log"
+grep -q 'Command: ship --branches=prepared' "$work/queue.log"
+(cd "$ship_target"; bash "$appdev" stop) > "$work/queue.log"
+grep -q 'Queue stop requested' "$work/queue.log"
+(cd "$ship_target"; bash "$appdev" queue run) > "$work/queue.log"
+grep -q 'Queue stopped: operator stop' "$work/queue.log"
+if (cd "$ship_target"; APPDEV_QUEUED=1 bash "$appdev" start --recover) > "$work/bad.log" 2>&1; then exit 1; fi
+grep -q 'queue stop requested' "$work/bad.log"
+(cd "$ship_target"; bash "$appdev" queue unit) > "$work/queue.log"
+grep -q '^ExecStart=".*appdev" queue run$' "$work/queue.log"
+(cd "$ship_target"; bash "$appdev" queue cancel) >/dev/null
+printf 'PASS queue options, stop and unit\n'
 # A separate fake-CLI pilot verifies the opt-in launch configuration; it
 # deliberately does not pretend to exercise bubblewrap or a real OTLP exporter.
 pilot_target="$work/native-pilot"

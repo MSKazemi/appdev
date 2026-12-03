@@ -4,7 +4,7 @@ set -euo pipefail
 umask 077
 
 die() { printf 'appdev: %s\n' "$*" >&2; exit 1; }
-usage() { printf 'Usage: appdev version | update [--check] [--main|--release] | check | start [1-6] [--publish] [--recover] [--issues=N[,N...]] [--allow-opus] [--unattended] [--hours=N] [--review-specialist=NAME] [--native-sandbox] [--native-metrics] [--clean[=remote]] | ship [1-6] [--branches=A[,B...]] [--clean[=remote]] [other start flags] | clean [--yes] [--remote] [--worktrees] | status [--github] | agents [--watch|--follow] | dashboard [--watch] [--github] | issues [--watch|--follow] [--today] | logs [--follow] [--raw] [--lines N] [--color auto|always|never] | stop | recover | test [--tail N] -- COMMAND [ARG...] | branches [--github] | retro [--runs N]\n       appdev --repo PATH {status|agents|dashboard|logs|issues|branches|retro} [OPTIONS]\nThe --repo selector is for monitoring only; PATH is a local application checkout.\nStop requests a graceful drain; it does not kill processes.\n'; }
+usage() { printf 'Usage: appdev version | update [--check] [--main|--release] | check | start [1-6] [--publish] [--recover] [--issues=N[,N...]] [--allow-opus] [--unattended] [--hours=N] [--review-specialist=NAME] [--native-sandbox] [--native-metrics] [--clean[=remote]] | ship [1-6] [--branches=A[,B...]] [--clean[=remote]] [other start flags] | clean [--yes] [--remote] [--worktrees] | status [--github] | agents [--watch|--follow] | dashboard [--watch] [--github] | issues [--watch|--follow] [--today] | logs [--follow] [--raw] [--lines N] [--color auto|always|never] | stop | recover | test [--tail N] -- COMMAND [ARG...] | branches [--github] | retro [--runs N] | evidence | queue add --until HH:MM [--recover-after-reboot] [start|ship options] | queue {run|status|cancel|unit}\n       appdev --repo PATH {status|agents|dashboard|logs|issues|branches|retro} [OPTIONS]\nThe --repo selector is for monitoring only; PATH is a local application checkout.\nStop requests a graceful drain; it does not kill processes.\n'; }
 # The installed command is a symlink; resolve it to find the other files.
 self=$(readlink -f -- "${BASH_SOURCE[0]}")
 install_dir=$(dirname -- "$(dirname -- "$self")")
@@ -34,6 +34,25 @@ if [[ ${1:-} == --repo ]]; then
   for variable in GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR; do
     [[ -z ${!variable:-} ]] || die "unset $variable before using --repo"
   done
+fi
+# "queue add" validates like a start, then records it instead of launching.
+queue_add=0; queue_until=''; queue_reboot=0; queue_words=()
+if [[ ${1:-} == queue && ${2:-} == add ]]; then
+  shift 2
+  while (( $# )); do
+    case $1 in
+      --until) [[ $# -ge 2 && -z $queue_until ]] || die '--until requires one time'; queue_until=$2; shift ;;
+      --until=*) [[ -z $queue_until ]] || die 'duplicate --until'; queue_until=${1#*=} ;;
+      --recover-after-reboot) queue_reboot=1 ;;
+      --recover|--hours=*) die "queue add does not take $1; the queue sets it" ;;
+      *) queue_words+=("$1") ;;
+    esac
+    shift
+  done
+  [[ -n $queue_until ]] || die 'queue add requires --until HH:MM'
+  [[ ${queue_words[0]:-} == ship || ${queue_words[0]:-} == start ]] || queue_words=(start ${queue_words[@]+"${queue_words[@]}"})
+  queue_add=1
+  set -- "${queue_words[@]}"
 fi
 # ship is a publish run limited to work that is already prepared.
 ship=0
@@ -121,6 +140,8 @@ case "$mode" in
     fi
     valid_color "$color" || die 'APPDEV_COLOR must be auto, always or never'
     ;;
+  evidence) [[ $# -eq 1 ]] || die 'evidence takes no arguments' ;;
+  queue) [[ $# -eq 2 && $2 =~ ^(run|status|cancel|unit)$ ]] || die 'queue requires add, run, status, cancel or unit' ;;
   branches)
     github=0
     [[ $# -le 1 || ( $# -eq 2 && $2 == --github ) ]] || die 'branches accepts only --github'
@@ -335,6 +356,14 @@ monitor="$script_dir/appdev_monitor.py"
 agents="$script_dir/appdev_agents.py"
 guard="$script_dir/appdev_guard.py"
 state="$common/appdev"
+if [[ $mode == evidence ]]; then
+  exec python3 -B "$script_dir/appdev_evidence.py" list "$state" "$root"
+fi
+if [[ $mode == queue ]]; then
+  command -v python3 >/dev/null || die 'Python 3 is required'
+  mkdir -p -- "$state"
+  exec python3 -B "$script_dir/appdev_queue.py" "$2" "$state" "$root" "$script_dir/appdev"
+fi
 # Read-only reports: no locks and no run state is created.
 if [[ $mode == branches || $mode == retro ]]; then
   command -v python3 >/dev/null && [[ -f "$script_dir/appdev_report.py" ]] || die 'Python 3 and appdev_report.py are required'
@@ -419,6 +448,10 @@ if [[ $mode == test ]]; then
     exit 75
   fi
   record_test_holder "$@"
+  # Advisory evidence only; failing to record it never changes the test result.
+  evidence="$script_dir/appdev_evidence.py"
+  before=$(python3 -B "$evidence" snapshot "$root" 2>/dev/null) || before=''
+  started=$SECONDS
   # Keep this process as a lock holder: the command may reuse descriptor 7.
   rc=0
   if [[ -n $tail_lines ]]; then
@@ -434,6 +467,7 @@ if [[ $mode == test ]]; then
   else
     "$@" || rc=$?
   fi
+  [[ -z $before ]] || python3 -B "$evidence" record "$state" "$root" "$before" "$rc" "$((SECONDS - started))" "$@" >/dev/null 2>&1 || true
   rm -f -- "$state/test.holder" 2>/dev/null || true
   exit "$rc"
 fi
@@ -639,6 +673,10 @@ case "$mode" in
     tail "${tail_args[@]}" -- "$logfile" | APPDEV_COLOR="$color" python3 "$monitor" format
     ;;
   stop|drain)
+    if [[ -f "$state/queue.json" ]]; then
+      : > "$state/queue.stop"
+      printf 'Queue stop requested; no further queued run will start.\n'
+    fi
     if flock -n 9; then
       printf 'No active appdev launcher; nothing to drain.\n'
       exit 0
@@ -685,12 +723,19 @@ case "$mode" in
     exec python3 -B "$script_dir/appdev_clean.py" "$root" ${clean_args[@]+"${clean_args[@]}"}
     ;;
   start)
+    if (( queue_add )); then
+      exec 9>&- 8>&-
+      exec python3 -B "$script_dir/appdev_queue.py" add "$state" "$root" "$script_dir/appdev" "$queue_until" "$queue_reboot" "${queue_words[@]}"
+    fi
     effort=${APPDEV_EFFORT:-high}
     case $effort in low|medium|high|xhigh|max) ;; *) die 'APPDEV_EFFORT must be low, medium, high, xhigh or max' ;; esac
     if ! flock -n 9; then
       lock_holders 9>&- >&2
       die 'another appdev launcher is active for this local repository'
     fi
+    # Checked under the transition lock, so a stop between queued runs holds.
+    [[ -z ${APPDEV_QUEUED:-} || ! -e "$state/queue.stop" ]] || die 'queue stop requested; not starting'
+    unset APPDEV_QUEUED
     prompt="$script_dir/../AUTONOMOUS_DEVELOPMENT_MASTER_PROMPT.md"
     [[ -s "$prompt" ]] || die "master prompt missing: $prompt"
     [[ -s "$monitor" ]] || die "monitor missing: $monitor"
@@ -729,7 +774,14 @@ case "$mode" in
     # record and release the transition lock before expensive worktree reads.
     flock -u 8
     exec 8>&-
-    if ! python3 -B "$guard" configure "$run" "$script_dir/appdev" "$root" "$publication" "$review_specialist" "$native_sandbox" "$native_metrics" "$allow_opus" "$issues" "$unattended" "$hours"; then
+    # A private directory outside the checkout that this run may write.
+    scratch=$(mktemp -d "${TMPDIR:-/tmp}/appdev-scratch.XXXXXXXX") && scratch=$(cd -- "$scratch" && pwd -P) || scratch=''
+    if [[ -n $scratch && ( ! $scratch =~ ^/[A-Za-z0-9_./-]+$ || $scratch/ == "$root"/* ) ]]; then
+      rmdir -- "$scratch" 2>/dev/null || true; scratch=''
+    fi
+    [[ -n $scratch ]] || printf 'WARNING: no usable scratch directory (check TMPDIR); workers can write only in the checkout.\n' >&2
+    [[ -z $scratch ]] || printf '%s\n' "$scratch" > "$run/scratch"
+    if ! python3 -B "$guard" configure "$run" "$script_dir/appdev" "$root" "$publication" "$review_specialist" "$native_sandbox" "$native_metrics" "$allow_opus" "$issues" "$unattended" "$hours" "$scratch"; then
       printf '%s\n' 'Inventory or configuration failed; Claude was not launched.' > "$run/startup.error"
       rm -f -- "$run/startup.pending"
       die 'could not prepare pinned guard and worktree inventory; inspect recovery'
@@ -746,6 +798,7 @@ case "$mode" in
     fi
     rm -f -- "$run/startup.pending"
     export APPDEV_DRAIN_FILE="$run/drain.request"
+    export APPDEV_SCRATCH="$scratch"
     export APPDEV_MAX_DEVELOPERS="$slots"
     export APPDEV_LAUNCHER="$script_dir/appdev"
     export APPDEV_PUBLICATION_MODE="$publication"
@@ -802,6 +855,10 @@ case "$mode" in
       if [[ $publication == publish ]] || (( unattended )); then
         printf -- '- Baseline first: before implementing or dispatching, run the required local gates on current main. If main already fails one, fix it first as a separate minimal change when the run scope allows; otherwise record the dependent items as blocked without spending work on them.\n'
       fi
+      if [[ -n $scratch ]]; then
+        printf -- '- Scratch directory: %s is private to this run and writable by you and your workers (Read, Write, Edit; type the literal path). Put probe scripts and temporary notes there, never work to keep: it is removed after a verified run. Tests run from it still go through the test wrapper.\n' "$scratch"
+      fi
+      printf -- '- Test evidence: `%s evidence`, from a clean worktree, lists commands already run on exactly that commit in the last 24 hours. It may spare repeating a baseline check; pre-merge and target-required gates always run fresh.\n' "$APPDEV_LAUNCHER"
       if [[ -n $earlier ]]; then
         printf -- '- Earlier verified run: %s holds its checkpoint. For an item it records as delivered or blocked whose issue is unchanged since that file was written, do not redo or recheck it: cite it as earlier evidence. Required gates on the final head still run.\n' "$earlier"
       fi
@@ -863,7 +920,7 @@ case "$mode" in
     claude -p --model sonnet --effort "$effort" --permission-mode dontAsk \
       --setting-sources project,local --strict-mcp-config --settings "$run/settings.json" \
       --append-system-prompt-file "$brief" \
-      --append-subagent-system-prompt "Work only on the Brain's assigned task in its verified worktree. Do not claim issues, change project status, publish PRs, merge, deploy, alter policy or spend resources. Use foreground commands only and use $APPDEV_LAUNCHER test -- COMMAND for every local test, from your worktree or as cd WORKTREE_PATH && $APPDEV_LAUNCHER test -- COMMAND. That must be the whole Bash call: no pipes, redirections, other commands or file edits around it. Keep other shell calls short and plain, since worktree isolation refuses compound commands it cannot verify. Read, Edit and Write files by their path inside your worktree, not the shared checkout; writes elsewhere may be denied. Do not start a full suite unless target policy requires it and Brain assigned it. Report exact scope, SHA, checks, failures, uncommitted changes and limitations; do not spawn nested agents." \
+      --append-subagent-system-prompt "Work only on the Brain's assigned task in its verified worktree. Do not claim issues, change project status, publish PRs, merge, deploy, alter policy or spend resources. Use foreground commands only and use $APPDEV_LAUNCHER test -- COMMAND for every local test, from your worktree or as cd WORKTREE_PATH && $APPDEV_LAUNCHER test -- COMMAND. That must be the whole Bash call: no pipes, redirections, other commands or file edits around it. Keep other shell calls short and plain, since worktree isolation refuses compound commands it cannot verify. Read, Edit and Write files by their path inside your worktree, not the shared checkout; writes elsewhere may be denied${scratch:+, except in the private scratch directory $scratch}. Do not start a full suite unless target policy requires it and Brain assigned it. Report exact scope, SHA, checks, failures, uncommitted changes and limitations; do not spawn nested agents." \
       --output-format stream-json --verbose "$goal" | python3 "$monitor" stream "$run"
     codes=("${PIPESTATUS[@]}")
     set -e
@@ -880,6 +937,13 @@ case "$mode" in
     printf 'Claude exited (%s); monitor exited (%s). Reconcile final transcript and GitHub before declaring completion.\n' "$rc" "$monitor_rc" >&2
     final_rc=0
     python3 -B "$guard" finalize "$run" "$root" "$rc" "$monitor_rc" || final_rc=$?
+    if [[ -n $scratch ]]; then
+      if (( rc == 0 && monitor_rc == 0 && final_rc == 0 )); then
+        rm -rf -- "$scratch"
+      else
+        printf 'Scratch files kept for recovery: %s\n' "$scratch" >&2
+      fi
+    fi
     if (( clean_after )); then
       # Only a run that said it finished: not a drained, timed-out or blocked one.
       if (( rc == 0 && monitor_rc == 0 && final_rc == 0 )) && [[ ! -e "$run/drain.request" ]] &&

@@ -150,6 +150,25 @@ Every deleted tip is kept under `refs/appdev/deleted/` and logged in `.git/appde
 
 `--clean` (with `ship` or `start --publish`) cleans local branches after a verified run that finished, not one that was stopped, timed out or blocked. It removes worktrees only under `.claude/worktrees/` and, with `--branches`, touches only those names. `--clean=remote` includes `origin`.
 
+### Queue runs overnight
+
+```bash
+appdev queue add --until 07:00 --recover-after-reboot 2   # start options, or: ship ...
+appdev queue run        # in this terminal, or from the systemd user unit
+appdev queue status
+appdev queue unit       # prints a unit and how to enable it; installs nothing
+appdev stop             # drains the active run and ends the queue
+appdev queue cancel
+```
+
+The queue repeats one unattended run, each limited to the whole hours left, and never changes publication mode or scope. It ends at the end time (it needs at least one hour left to start a run), on `appdev stop`, on a blocked or very short run, and on any unverified run. If it was interrupted it waits for you, unless `--recover-after-reboot` was given, the machine really rebooted, no lock is held and no process works in the repository's worktrees; then it recovers once. A shell left open in the checkout therefore prevents recovery.
+
+### Scratch directory and test evidence
+
+Each run gets a mode-0700 directory under `$TMPDIR` (default `/tmp`) that the session may Read, Write and Edit; nothing else becomes writable. It is removed after a verified run and otherwise kept until you or the system clears it. Checked live with Claude Code 2.1.336: writes inside succeeded for the main session and a worker, writes outside were refused.
+
+`appdev test` records each command's result; `appdev evidence` lists the latest result of each command on the current commit when the tree was and is clean, the record is under 24 hours old and the host, tool and lockfiles match. It is advisory: it never skips a test, and an environment can change without being detected (installed packages, services, time).
+
 ### Dashboard
 
 ```bash
