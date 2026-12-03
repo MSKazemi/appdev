@@ -5,6 +5,9 @@ Notable changes to AppDev. The project is an experimental alpha; versions follow
 ## [Unreleased]
 
 ### Added
+- Each run gets a private scratch directory outside the checkout that its workers may write; it is removed after a verified run.
+- The test wrapper records results per commit; `appdev evidence` lists those still applying to the clean HEAD. It never skips a test.
+- `appdev queue add --until HH:MM` repeats an unattended run, survives a reboot and can recover once if enabled; `appdev queue unit` prints a systemd user unit.
 - `appdev branches` reports prepared local branches and `appdev retro` summarizes friction in past runs.
 - `appdev test --tail N -- COMMAND` prints the end of the output, saves all of it and keeps the exit status.
 - A recovery run receives a bounded private summary of the previous run.
@@ -12,6 +15,8 @@ Notable changes to AppDev. The project is an experimental alpha; versions follow
 - `appdev clean [--yes] [--remote] [--worktrees]` previews or deletes branches whose content the default branch already holds, recording every deleted tip; `--clean[=remote]` runs it after a verified publish run that finished.
 
 ### Changed
+- A run no longer starts new backlog branches after its first complete final report, and may rely on a verified earlier run's records for unchanged issues. Required gates on the final head stay.
+- A run ending on an API error says whether it looks transient, that its last checkpoint is stale and how to recover.
 - The exit-75 test-lock message and `status` name the lock holder.
 - Documents that assert project status, capabilities, security or approvals are routed to Sonnet as `complex:` work.
 

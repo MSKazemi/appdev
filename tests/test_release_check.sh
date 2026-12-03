@@ -20,6 +20,8 @@ printf 'pass\n' > "$repo/tests/test_appdev_guard.py"
 printf 'pass\n' > "$repo/tests/test_appdev_dashboard.py"
 printf 'pass\n' > "$repo/tests/test_appdev_clean.py"
 printf 'pass\n' > "$repo/tests/test_appdev_report.py"
+printf 'pass\n' > "$repo/tests/test_appdev_evidence.py"
+printf 'pass\n' > "$repo/tests/test_appdev_queue.py"
 printf 'exit 0\n' > "$repo/install.sh"
 printf 'exit 0\n' > "$repo/tests/test_install.sh"
 cat > "$w/fake/gitleaks" <<'STUB'

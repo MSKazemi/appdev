@@ -117,6 +117,12 @@ appdev retro [--runs N]      # friction in the latest runs (default 10)
 
 Both are read-only. `branches` compares with `origin/main` as last fetched, trial-merges without writing to the repository and shows what the latest checkpoint claimed. `retro` counts refusals, permission denials, timeouts, lock waits and unreturned agent calls, and replays refused shell commands through the current guard. It prints no prompts, commands or file contents; keep its output private.
 
+### When a run is done
+
+An item the previous verified run of the same publication mode recorded as delivered or blocked counts as evidence while its issue is unchanged (never for `ship`), and the report says which items rest on that. After the first complete final report the run only runs or fixes required gates on the final head; it starts no new backlog branches. The cost: a wrong earlier record survives until its issue changes.
+
+A run that ends on an API error stays `RECOVERY_REQUIRED`. `status` says whether the error looks transient, that the last checkpoint is stale, and how to recover.
+
 ### Shared test lock
 
 `appdev test --tail N -- COMMAND` prints only the last N lines (1-999), saves the whole output privately beside the run and exits with the command status.
@@ -143,6 +149,25 @@ appdev clean --yes --remote              # delete local and origin branches
 Every deleted tip is kept under `refs/appdev/deleted/` and logged in `.git/appdev/deleted-branches.log`; restore one with `git branch NAME COMMIT`. To discard these saved tips, delete the refs with `git update-ref -d`.
 
 `--clean` (with `ship` or `start --publish`) cleans local branches after a verified run that finished, not one that was stopped, timed out or blocked. It removes worktrees only under `.claude/worktrees/` and, with `--branches`, touches only those names. `--clean=remote` includes `origin`.
+
+### Queue runs overnight
+
+```bash
+appdev queue add --until 07:00 --recover-after-reboot 2   # start options, or: ship ...
+appdev queue run        # in this terminal, or from the systemd user unit
+appdev queue status
+appdev queue unit       # prints a unit and how to enable it; installs nothing
+appdev stop             # drains the active run and ends the queue
+appdev queue cancel
+```
+
+The queue repeats one unattended run, each limited to the whole hours left, and never changes publication mode or scope. It ends at the end time (it needs at least one hour left to start a run), on `appdev stop`, on a blocked or very short run, and on any unverified run. If it was interrupted during a run it started, it waits for you, unless `--recover-after-reboot` was given, the machine really rebooted, no lock is held and no process works in the repository's worktrees; then it recovers once. A shell left open in the checkout therefore prevents recovery.
+
+### Scratch directory and test evidence
+
+Each run gets a mode-0700 directory under `$TMPDIR` (default `/tmp`) that the session may Read, Write and Edit; nothing else becomes writable. It is removed after a verified run unless it holds a Git repository or worktree, and otherwise kept until you or the system clears it. Checked live with Claude Code 2.1.336: writes inside succeeded for the main session and a worker, writes outside were refused.
+
+`appdev test` records each command's result; `appdev evidence` lists the latest result of each command on the current commit when the tree was and is clean, the record is under 24 hours old and the worktree, host, tool, environment variables and lockfiles match. It is advisory: it never skips a test. Ignored files (other than the command itself), installed packages, services and time can differ without being detected.
 
 ### Dashboard
 

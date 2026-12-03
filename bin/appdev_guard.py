@@ -50,7 +50,7 @@ UNSUPPORTED = {"Workflow", "Monitor", "TeamCreate", "CronCreate", "ScheduleWakeu
 RUNTIME_PROTOCOL = 1
 RUNTIME_FILES = (
     "bin/appdev", "bin/appdev_guard.py", "bin/appdev_monitor.py",
-    "bin/appdev_agents.py", "bin/appdev_routing.py", "bin/appdev_clean.py",
+    "bin/appdev_agents.py", "bin/appdev_routing.py", "bin/appdev_clean.py", "bin/appdev_evidence.py",
     "AUTONOMOUS_DEVELOPMENT_MASTER_PROMPT.md",
 )
 
@@ -258,7 +258,9 @@ def describe(rows):
 
 def configure(run, launcher, root, publication, review_specialist="", native_sandbox=False, native_metrics=False,
               allow_opus=False, issues="",
-              unattended=False, hours=""):
+              unattended=False, hours="", scratch=""):
+    if scratch and not re.fullmatch(r"/[A-Za-z0-9_./-]+", scratch):
+        raise ValueError("invalid scratch directory")
     if issues and not re.fullmatch(r"[1-9][0-9]*(,[1-9][0-9]*)*", issues):
         raise ValueError("invalid issue scope")
     if hours and not re.fullmatch(r"[1-9]|1[0-9]|2[0-4]", hours):
@@ -299,6 +301,9 @@ def configure(run, launcher, root, publication, review_specialist="", native_san
         "CLAUDE_CODE_SUBAGENT_MODEL": "haiku",
         "CLAUDE_CODE_SUBAGENT_MODEL_FORCE": "0",
     }}
+    if scratch:
+        # "//path" is an absolute filesystem path in permission rules.
+        settings["permissions"] = {"allow": [f"{tool}(/{scratch}/**)" for tool in ("Read", "Write", "Edit")]}
     if native_sandbox:
         # Request the upstream Bash sandbox without granting extra filesystem
         # access or auto-approving commands. Managed policy still takes priority.
@@ -959,16 +964,23 @@ def finalize(run, root, rc, monitor_rc):
         reasons.append("interrupted task events observed; reconcile tests/workers")
     if progress.get("result") != "success":
         reasons.append("missing or non-successful CLI result event")
+    end_reason = None
     if progress.get("api_error"):
-        reasons.append("session ended on an API error (network or provider); any earlier checkpoint may be stale: "
-                       "inspect appdev recover, confirm old writers are gone, then use start --recover")
+        end_reason = "transient API error" if progress.get("api_transient") else "API error"
+        reasons.append("session ended on an API error (" + ("transient network or provider failure, not a task failure"
+                       if progress.get("api_transient") else "not recognised as transient; read final-report.md") + ")")
+        if cp.get("reason"):
+            reasons.append(f"the last checkpoint recorded '{cp['reason']}', but the session went on to fail: "
+                           "treat that checkpoint as stale")
+        reasons.append("next: inspect appdev recover, confirm old writers are gone, then use start --recover")
     if (run / "drain.request").exists():
         if not (run / "drain.ack").is_file() or cp.get("reason") != "drained" or cp.get("time", 0) < (run / "drain.request").stat().st_mtime:
             reasons.append("drain not acknowledged/checkpointed")
     elif cp.get("reason") not in {"finished", "blocked"}:
         reasons.append("missing terminal reason")
     outcome = "RECOVERY_REQUIRED" if reasons else "CHECKPOINT_RECORDED"
-    save(run / "outcome.json", {"outcome": outcome, "reasons": reasons, "checkpoint_reason": cp.get("reason"), "time": time.time()})
+    save(run / "outcome.json", {"outcome": outcome, "reasons": reasons, "checkpoint_reason": cp.get("reason"),
+                                 "end_reason": end_reason, "time": time.time()})
     print(outcome + (": " + "; ".join(reasons) if reasons else " (local evidence only; not verified merges)"))
     return 3 if reasons else 0
 
@@ -996,9 +1008,9 @@ def main():
     elif action == "configure":
         if len(argv) == 4:
             configure(run, Path(argv[1]), Path(argv[2]), argv[3])
-        elif len(argv) == 11 and all(argv[i] in {"0", "1"} for i in (5, 6, 7, 9)):
+        elif len(argv) in (11, 12) and all(argv[i] in {"0", "1"} for i in (5, 6, 7, 9)):
             configure(run, Path(argv[1]), Path(argv[2]), argv[3], argv[4], argv[5] == "1", argv[6] == "1",
-                      argv[7] == "1", argv[8], argv[9] == "1", argv[10])
+                      argv[7] == "1", argv[8], argv[9] == "1", *argv[10:])
         else:
             sys.exit("invalid run configuration")
     elif action == "hook":
