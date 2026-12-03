@@ -586,6 +586,19 @@ def ci_watch(tokens):
     return "gh" in n and (("run" in n and "watch" in n) or ("checks" in n and "--watch" in tokens))
 
 
+# Exact argv only: other tmux commands and options (including -F formats) can
+# run programs. A quoted or escaped ; separates tmux commands but reaches us as
+# a segment boundary, so its presence voids the exemption.
+SESSION_LISTINGS = {"tmux": (["ls"], ["list-sessions"]), "screen": (["-ls"], ["-list"])}
+LITERAL_SEMICOLON = re.compile(r"""\\;|(['"]);\1""")
+
+
+def session_listing(tokens):
+    """`tmux ls` or `screen -ls`, optionally followed by a stderr redirection."""
+    rest = tokens[1:-1] if tokens[-1:] == ["2"] else tokens[1:]
+    return bool(tokens) and rest in SESSION_LISTINGS.get(Path(tokens[0]).name, ())
+
+
 def detached_command(tokens):
     if lookup_only(tokens):
         return False
@@ -669,7 +682,7 @@ def pretool(data, run, launcher):
         n = names(part)
         if ci_watch(part) and (drain or len(part) < 3 or n[0] != "timeout" or part[1] not in {"30s", "60s", "30", "60"} or n[2] != "gh"):
             return deny("Use a CI status snapshot; before drain, a foreground timeout 60s gh ... watch is permitted. During drain record pending CI instead of waiting.")
-        if detached_command(part):
+        if detached_command(part) and not (session_listing(part) and not LITERAL_SEMICOLON.search(command)):
             return deny("Do not launch separate sessions or detached jobs")
         if part[:3] == [str(launcher), "test", "--"]:
             return deny("The test wrapper must be the whole command, optionally after one `cd PLAIN_PATH &&`: "
