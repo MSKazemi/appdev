@@ -4,6 +4,10 @@ Notable changes to AppDev. The project is an experimental alpha; versions follow
 
 ## [Unreleased]
 
+### Fixed
+- `start --recover` summarized the new, empty run instead of the previous one.
+- `check` prints the permission rule a run needs, and the README documents it.
+
 ### Changed
 - Apache-2.0 is the confirmed license; added `NOTICE` and removed the outdated "prepared release" wording from the README.
 
