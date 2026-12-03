@@ -50,7 +50,7 @@ UNSUPPORTED = {"Workflow", "Monitor", "TeamCreate", "CronCreate", "ScheduleWakeu
 RUNTIME_PROTOCOL = 1
 RUNTIME_FILES = (
     "bin/appdev", "bin/appdev_guard.py", "bin/appdev_monitor.py",
-    "bin/appdev_agents.py", "bin/appdev_routing.py",
+    "bin/appdev_agents.py", "bin/appdev_routing.py", "bin/appdev_clean.py",
     "AUTONOMOUS_DEVELOPMENT_MASTER_PROMPT.md",
 )
 

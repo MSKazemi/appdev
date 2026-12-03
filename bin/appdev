@@ -4,7 +4,7 @@ set -euo pipefail
 umask 077
 
 die() { printf 'appdev: %s\n' "$*" >&2; exit 1; }
-usage() { printf 'Usage: appdev version | update [--check] [--main|--release] | check | start [1-6] [--publish] [--recover] [--issues=N[,N...]] [--allow-opus] [--unattended] [--hours=N] [--review-specialist=NAME] [--native-sandbox] [--native-metrics] | status [--github] | agents [--watch|--follow] | dashboard [--watch] [--github] | issues [--watch|--follow] [--today] | logs [--follow] [--raw] [--lines N] [--color auto|always|never] | stop | recover | test -- COMMAND [ARG...]\n       appdev --repo PATH {status|agents|dashboard|logs|issues} [OPTIONS]\nThe --repo selector is for monitoring only; PATH is a local application checkout.\nStop requests a graceful drain; it does not kill processes.\n'; }
+usage() { printf 'Usage: appdev version | update [--check] [--main|--release] | check | start [1-6] [--publish] [--recover] [--issues=N[,N...]] [--allow-opus] [--unattended] [--hours=N] [--review-specialist=NAME] [--native-sandbox] [--native-metrics] [--clean[=remote]] | ship [1-6] [--branches=A[,B...]] [--clean[=remote]] [other start flags] | clean [--yes] [--remote] [--worktrees] | status [--github] | agents [--watch|--follow] | dashboard [--watch] [--github] | issues [--watch|--follow] [--today] | logs [--follow] [--raw] [--lines N] [--color auto|always|never] | stop | recover | test -- COMMAND [ARG...]\n       appdev --repo PATH {status|agents|dashboard|logs|issues} [OPTIONS]\nThe --repo selector is for monitoring only; PATH is a local application checkout.\nStop requests a graceful drain; it does not kill processes.\n'; }
 # The installed command is a symlink; resolve it to find the other files.
 self=$(readlink -f -- "${BASH_SOURCE[0]}")
 install_dir=$(dirname -- "$(dirname -- "$self")")
@@ -35,6 +35,9 @@ if [[ ${1:-} == --repo ]]; then
     [[ -z ${!variable:-} ]] || die "unset $variable before using --repo"
   done
 fi
+# ship is a publish run limited to work that is already prepared.
+ship=0
+if [[ ${1:-} == ship ]]; then ship=1; set -- start --publish "${@:2}"; fi
 mode=${1:-help}
 color=${APPDEV_COLOR:-auto}
 valid_color() { [[ $1 == auto || $1 == always || $1 == never ]]; }
@@ -44,7 +47,7 @@ case "$mode" in
   start)
     slots=3; publication=local; recovery=0; count_seen=0
     review_specialist=''; native_sandbox=0; native_metrics=0
-    allow_opus=0; issues=''; unattended=0; hours=''
+    allow_opus=0; issues=''; unattended=0; hours=''; clean_after=0; clean_remote=0; branches=''
     valid_color "$color" || die 'APPDEV_COLOR must be auto, always or never'
     export APPDEV_COLOR="$color"
     for flag in "${@:2}"; do
@@ -52,6 +55,15 @@ case "$mode" in
         [1-6]) (( count_seen == 0 )) || die 'duplicate developer count'; slots=$flag; count_seen=1 ;;
         --publish) publication=publish ;;
         --recover) recovery=1 ;;
+        --clean|--clean=remote)
+          (( clean_after == 0 )) || die 'duplicate --clean'; clean_after=1
+          [[ $flag != --clean=remote ]] || clean_remote=1 ;;
+        --branches=*)
+          (( ship )) || die '--branches is supported only by appdev ship'
+          [[ -z $branches ]] || die 'duplicate --branches'
+          branches=${flag#*=}
+          [[ ${#branches} -le 500 && $branches =~ ^[A-Za-z0-9._/-]+(,[A-Za-z0-9._/-]+)*$ ]] || die '--branches requires comma-separated local branch names'
+          ;;
         --allow-opus) (( allow_opus == 0 )) || die 'duplicate --allow-opus'; allow_opus=1 ;;
         --unattended) (( unattended == 0 )) || die 'duplicate --unattended'; unattended=1 ;;
         --hours=*)
@@ -74,11 +86,19 @@ case "$mode" in
         *) die 'invalid start argument; see appdev help' ;;
       esac
     done
+    (( ! clean_after )) || [[ $publication == publish ]] || die '--clean requires --publish or appdev ship; use appdev clean otherwise'
+    (( ! ship )) || [[ -z $issues ]] || die 'appdev ship takes --branches, not --issues'
     # Nobody is watching an unattended run, so it always has an end.
     if (( unattended )) && [[ -z $hours ]]; then hours=8; fi
     if [[ $publication == publish && ( -n $review_specialist || $native_sandbox == 1 || $native_metrics == 1 ) ]]; then
       die 'native capability pilots currently require local publication mode'
     fi
+    ;;
+  clean)
+    clean_args=()
+    for flag in "${@:2}"; do
+      case "$flag" in --yes|--remote|--worktrees) clean_args+=("$flag") ;; *) die 'clean accepts --yes, --remote and --worktrees' ;; esac
+    done
     ;;
   test) [[ $# -ge 3 && $2 == -- ]] || die 'test requires -- COMMAND [ARG...]' ;;
   ack|recover) [[ $# -eq 1 ]] || die 'unexpected arguments' ;;
@@ -614,6 +634,13 @@ case "$mode" in
     # Legacy checkpoints and acknowledgement retain their original contract.
     python3 -B "$guard" "$mode" "$run" "${@:2}"
     ;;
+  clean)
+    flock -n 9 || die 'a run is active for this repository; clean after it ends'
+    exec 8>&-
+    command -v python3 >/dev/null || die 'Python 3 is required'
+    # The run lock stays held so no run can start while branches are removed.
+    exec python3 -B "$script_dir/appdev_clean.py" "$root" ${clean_args[@]+"${clean_args[@]}"}
+    ;;
   start)
     effort=${APPDEV_EFFORT:-high}
     case $effort in low|medium|high|xhigh|max) ;; *) die 'APPDEV_EFFORT must be low, medium, high, xhigh or max' ;; esac
@@ -627,6 +654,12 @@ case "$mode" in
     [[ -s "$agents" ]] || die "agent monitor missing: $agents"
     [[ -s "$script_dir/appdev_routing.py" ]] || die 'model routing module missing'
     [[ -s "$guard" ]] || die "guard missing: $guard"
+    if [[ -n $branches ]]; then
+      IFS=, read -r -a wanted <<< "$branches"
+      for name in "${wanted[@]}"; do
+        git -C "$root" show-ref --verify --quiet "refs/heads/$name" || die "no local branch named $name"
+      done
+    fi
     previous_rc=0
     previous=$(current_run) || previous_rc=$?
     if (( previous_rc == 2 )); then invalid_run_message; exit 1; fi
@@ -695,6 +728,12 @@ case "$mode" in
     else
       done_when="$subject is merged with main verified, or blocked with recorded evidence (including pending CI or required human review), or a drain (operator stop or time limit) was acknowledged and all admitted work finished or checkpointed; and a final appdev checkpoint is recorded"
     fi
+    if (( ship )); then
+      subject='every local branch holding prepared work'
+      [[ -z $branches ]] || subject="every listed branch (${branches//,/, })"
+      work='Ship the prepared local work'
+      done_when="$subject is merged with main verified, or has an open pull request or branch blocked with recorded evidence (including pending CI or required human review), or a drain (operator stop or time limit) was acknowledged and all admitted work finished or checkpointed"
+    fi
     goal="/goal Completion condition ($publication publication mode): $done_when. The final report naming each issue, or each group of issues sharing one blocker, with its state is sufficient evidence; per-issue files and quotations are not required, and an action the session permissions deny is a blocker to report, not a reason to continue. $work under the appended master prompt and its \"This run\" section, using up to $slots isolated development slots, until this condition holds. Do not stop merely because one PR is opened or one worker finishes, and do not claim completion without evidence. The terminal report states the completion reason, exact commit and PR evidence, pending checks, blocked work and whether any worker is still active."
     brief="$run/brain-prompt.md"
     {
@@ -714,6 +753,13 @@ case "$mode" in
       fi
       if (( allow_opus )); then
         printf -- '- Opus is enabled by the operator for this run only, as an exception: a description starting `critical:` with explicit model=opus, for a bounded Sonnet attempt that failed, or a hard design, concurrency, security or data-integrity decision where a wrong answer is expensive. State that evidence after the colon and in the work packet. Haiku stays the first choice and Sonnet the next; never use Opus for routine work.\n'
+      fi
+      if (( ship )); then
+        printf -- '- Ship run: publish work that is already prepared; do not claim or implement other issues. Inventory local branches and worktrees holding changes that the default branch lacks, using the before-run inventory and earlier run reports. Commit uncommitted changes only when that evidence shows they are finished parts of such work; otherwise leave them and report them. For each coherent change: bring it up to date with the default branch, run the required local gates, get an independent review of the exact head, push it, open a pull request, wait for the required checks, and merge only where the target policy permits it. Where it does not, leave the pull request open and name the approval needed. Never discard work, force-push, or delete branches yourself.\n'
+        [[ -z $branches ]] || printf -- '- Ship scope: only the local branches %s, and what they depend on.\n' "${branches//,/, }"
+      fi
+      if (( clean_after )); then
+        printf -- '- Branch cleanup runs automatically after this run is verified; do not delete branches yourself.\n'
       fi
       if [[ -n $hours ]]; then
         printf -- '- Time limit: %s hours. When it passes, the guard creates the drain marker; drain as described above. Do not start work that cannot reach a safe checkpoint in the remaining time.\n' "$hours"
@@ -777,6 +823,20 @@ case "$mode" in
     printf 'Claude exited (%s); monitor exited (%s). Reconcile final transcript and GitHub before declaring completion.\n' "$rc" "$monitor_rc" >&2
     final_rc=0
     python3 -B "$guard" finalize "$run" "$root" "$rc" "$monitor_rc" || final_rc=$?
+    if (( clean_after )); then
+      # Only a run that said it finished: not a drained, timed-out or blocked one.
+      if (( rc == 0 && monitor_rc == 0 && final_rc == 0 )) && [[ ! -e "$run/drain.request" ]] &&
+          python3 -c 'import json,sys; sys.exit(json.load(open(sys.argv[1])).get("reason") != "finished")' "$run/checkpoint.json" 2>/dev/null; then
+        printf 'Cleaning up merged branches.\n' >&2
+        cleanup=(--yes --agent-worktrees)
+        (( ! clean_remote )) || cleanup+=(--remote)
+        [[ -z $branches ]] || cleanup+=("--only=$branches")
+        python3 -B "$script_dir/appdev_clean.py" "$root" "${cleanup[@]}" >&2 ||
+          printf 'WARNING: cleanup was incomplete; inspect with appdev clean.\n' >&2
+      else
+        printf 'Cleanup skipped: it runs only after a verified run that finished.\n' >&2
+      fi
+    fi
     if (( rc != 0 )); then exit "$rc"; fi
     if (( monitor_rc != 0 )); then exit "$monitor_rc"; fi
     exit "$final_rc"
