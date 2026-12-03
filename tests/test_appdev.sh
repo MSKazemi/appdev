@@ -41,6 +41,11 @@ run_hook() {
 printf '%s' '{"hook_event_name":"SessionStart"}' | run_hook SessionStart >/dev/null
 
 printf '%s\n' "$APPDEV_MAX_DEVELOPERS" > "$APPDEV_DRAIN_FILE.slots"
+{ git remote get-url --push --all origin; git remote get-url --all origin; printf '%s\n' "${GH_TOKEN-unset}"; } > "$APPDEV_DRAIN_FILE.push"
+if [[ $APPDEV_PUBLICATION_MODE == local ]]; then
+  if git push origin HEAD >/dev/null 2>"$APPDEV_DRAIN_FILE.pusherr"; then exit 97; fi
+  grep -q 'appdev-local-no-push' "$APPDEV_DRAIN_FILE.pusherr"
+fi
 printf '%s\n' '{"type":"system","subtype":"init","model":"claude-sonnet-test"}' '{"type":"assistant","message":{"model":"claude-sonnet-test","content":[{"type":"tool_use","id":"agent1","name":"Agent","input":{"description":"Implement issue 1","model":"haiku","prompt":"SECRET_PROMPT"}}]}}' '{"type":"system","subtype":"task_started","task_id":"worker1","task_type":"local_agent","description":"Implement issue 1"}' '{"type":"assistant","parent_tool_use_id":"agent1","message":{"model":"claude-haiku-test","content":[{"type":"tool_use","name":"Bash","input":{"description":"Run targeted tests","command":"SECRET_COMMAND"}}]}}' '{"type":"user","message":{"content":[{"type":"tool_result","content":"SECRET_RESULT"}]}}'
 : > "$APPDEV_DRAIN_FILE.ready"
 for ((i=0;i<200;i++)); do
@@ -208,6 +213,7 @@ git remote set-url --push origin https://github.com/example/test-app.git
 git remote set-url --add --push origin https://github.com/example/other.git
 expect_fail bash "$appdev" check
 git remote set-url --delete --push origin https://github.com/example/other.git
+git config --unset-all remote.origin.pushurl
 git remote set-url origin https://user:secret@github.com/example/test-app.git
 expect_fail bash "$appdev" check
 git remote set-url origin https://github.com/example/test-app.git
@@ -272,6 +278,32 @@ grep -Fq -- "cd WORKTREE_PATH && $run1/runtime/bin/appdev test -- COMMAND" "$run
 grep -Fq -- "$run1/before.json" "$run1/brain-prompt.md"
 grep -Fq -- 'Publication mode: local.' "$run1/brain-prompt.md"
 if grep -Fq -- 'is merged with main verified' "$run1/drain.request.args"; then printf 'wrong completion condition for run1\n' >&2; exit 1; fi
+# SSH pushes are refused whatever the URL looks like; fetches reach the
+# operator's SSH command. Unblockable push URLs are reported.
+(
+  # shellcheck disable=SC2034
+  root="$work/pushblock"; run="$work/push block run"; die() { exit 1; }
+  mkdir -p "$run"; git init -q "$root"
+  git -C "$root" -c user.name=Test -c user.email=test@example.invalid commit -q --allow-empty -m initial
+  printf '#!/bin/sh\necho "$*" >> "%s"\nexit 1\n' "$work/ssh.log" > "$work/fake-ssh"; chmod +x "$work/fake-ssh"
+  export GIT_SSH_COMMAND="$work/fake-ssh" GIT_SSH_VARIANT=ssh
+  eval "$(sed -n '/^block_pushes() {/,/^}/p' "$appdev")"
+  block_pushes
+  for url in deploy@host.invalid:o/r.git host.invalid:o/r.git; do
+    [[ $(git -C "$root" push "$url" HEAD 2>&1 || true) == *'pushes are blocked in a local run'* ]]
+  done
+  [[ ! -e "$work/ssh.log" ]]
+  git -C "$root" ls-remote host.invalid:o/r.git >/dev/null 2>&1 || true
+  grep -q 'git-upload-pack' "$work/ssh.log"
+  git -C "$root" remote add origin https://github.com/example/test-app.git
+  git -C "$root" config remote.origin.pushurl https://github.com/example/test-app.git
+  git -C "$root" config url.git@host.invalid:.pushInsteadOf https://host.invalid/
+  unset GIT_CONFIG_COUNT
+  warnings=$(block_pushes 2>&1)
+  [[ $warnings == *'has pushInsteadOf rules'*'remote origin are NOT blocked'* ]]
+)
+# Local mode: git itself refuses the push, while fetch URLs stay untouched.
+[[ $(cat "$run1/drain.request.push") == 'appdev-local-no-push://blocked/'*$'\n''https://github.com/example/test-app.git'$'\n'* ]]
 [[ $(bash "$appdev" status) == RUNNING* ]]
 for ((i=0;i<200;i++)); do
   if [[ -f "$run1/progress.json" ]] && grep -q 'claude-haiku-test' "$run1/progress.json"; then break; fi

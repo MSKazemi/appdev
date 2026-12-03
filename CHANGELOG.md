@@ -4,6 +4,9 @@ Notable changes to AppDev. The project is an experimental alpha; versions follow
 
 ## [Unreleased]
 
+### Security
+- Local runs also configure git, through the session environment, to refuse SSH pushes and rewrite HTTPS and git-protocol push URLs, as a safety net for commands the guard misreads. It has documented gaps and is not a hard limit. `APPDEV_LOCAL_GH_TOKEN` optionally gives a local run an operator-supplied read-only GitHub token.
+
 ### Fixed
 - Found by re-review: further `#` cases in array subscripts and backticks and `gh secret set`, `gh variable set` and `gh label clone` calls could slip past the guard, and a shift by a variable was wrongly denied.
 - Found by a full review: the session guard now reads comments, line continuations and quoting as the shell does, and inspects `bash -o NAME -c`, `bash --norc -c`, `env -u VAR bash -c` and `bash<<'EOF'`; each could hide a push or an unlocked test run.
