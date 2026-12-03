@@ -5,6 +5,7 @@ Notable changes to AppDev. The project is an experimental alpha; versions follow
 ## [Unreleased]
 
 ### Fixed
+- Found by re-review: further `#` cases in array subscripts and backticks and `gh secret set`, `gh variable set` and `gh label clone` calls could slip past the guard, and a shift by a variable was wrongly denied.
 - Found by a full review: the session guard now reads comments, line continuations and quoting as the shell does, and inspects `bash -o NAME -c`, `bash --norc -c`, `env -u VAR bash -c` and `bash<<'EOF'`; each could hide a push or an unlocked test run.
 - The guard no longer denies local commands such as `git stash push`, `gh search`, `pip install pytest`, `ls node_modules/jest` or `command -v claude`.
 - An unpaired surrogate in the final report no longer crashes the monitor, and a carriage return in a commit subject no longer crashes the dashboard.

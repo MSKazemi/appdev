@@ -99,6 +99,11 @@ class GuardTests(unittest.TestCase):
             "cat <<E${x// #}; git push origin main", "echo `( #`; git push origin main",
             "echo `echo $( #`; git push origin main", "git subrepo push lib", "git flow feature push",
             "gh issue create --label api --title t",
+            "declare -A a m; a[0]=k; m[${a[0]} #1]=x; git push origin main",
+            "declare -A m; m[\"]\" #1]=x; pytest -q", "declare -A m; m[a\\] #1]=x; git push origin main",
+            "gh secret set -f api", "gh secret set TOKEN -f api", "gh variable set -f config/api",
+            "gh label clone o/api -f", "gh -H repo api repos/o/r/issues -f title=x",
+            "echo \"`( #`\" \" #\"; git push origin main\necho \")`\" \"",
         )
         for command in hidden:
             self.assertTrue(self.denied("Bash", command=command), command)
@@ -110,6 +115,8 @@ class GuardTests(unittest.TestCase):
             "git commit -m \"$(cat <<'EOF'\nfix: don't push\nEOF\n)\"",
             "echo \"${USER:-user's}\"\ncat > notes <<'EOF'\ngit push origin main\nEOF",
             "n=3; x=$((1<<n))\ncat > notes <<'EOF'\ngit push later\nEOF",
+            "echo $((1<<$n))", "let mask=1<<$bit", "echo $[1<<$n]",
+            "git subrepo status", "git flow feature start x",
             "cat > f <<'END-1'\ngit push\nEND-1", "python -m pip install pytest", "gh pr view 3",
         )
         for command in ordinary:
