@@ -309,6 +309,11 @@ wait "$pid"; pid=''
 [[ $(timeout 5s bash "$appdev" agents --watch) == *'NOT_RUNNING'* ]]
 [[ $(timeout 5s bash "$appdev" agent --follow) == *'NOT_RUNNING'* ]]
 expect_fail bash "$appdev" agents --unknown
+[[ $(bash "$appdev" status) != *'No outcome was recorded'* ]]
+# A power-off leaves a run without an outcome; status must say how to continue.
+mv "$run1/outcome.json" "$run1/outcome.saved"
+[[ $(bash "$appdev" status) == NOT_RUNNING*'No outcome was recorded'*'start --recover'* ]]
+mv "$run1/outcome.saved" "$run1/outcome.json"
 printf 'PASS cooperative stop and exit recording\n'
 cmp "$base/bin/appdev_guard.py" "$run1/runtime/bin/appdev_guard.py"
 if cmp -s "$install/AUTONOMOUS_DEVELOPMENT_MASTER_PROMPT.md" "$run1/runtime/AUTONOMOUS_DEVELOPMENT_MASTER_PROMPT.md"; then
