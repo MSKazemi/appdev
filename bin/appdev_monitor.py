@@ -162,7 +162,7 @@ def save_report(path, text):
     try:
         tmp = path.with_name(path.name + ".tmp")
         fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+        with os.fdopen(fd, "w", encoding="utf-8", errors="replace") as handle:
             handle.write(text if text.endswith("\n") else text + "\n")
         os.replace(tmp, path)
     except OSError:
@@ -395,6 +395,8 @@ def stream(run):
     failed = False
     output = True
     raw = human = None
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(errors="replace")
     dirty, last_write = False, float("-inf")
     # Serializes observer mutation and snapshot serialization with the
     # periodic flusher, which publishes state during quiet tool executions.
@@ -420,7 +422,7 @@ def stream(run):
     thread.start()
     try:
         raw = (run / "events.jsonl").open("ab", buffering=0)
-        human = (run / "activity.log").open("a", encoding="utf-8", buffering=1)
+        human = (run / "activity.log").open("a", encoding="utf-8", errors="replace", buffering=1)
     except OSError:
         failed = True
         print("appdev: cannot open monitor logs; continuing to consume events", file=sys.stderr, flush=True)
@@ -443,7 +445,11 @@ def stream(run):
                 observer.data["unparsed"] += 1
                 lines = [("STREAM", "Non-JSON line received; see private raw log")]
             else:
-                lines = observer.consume(event)
+                try:
+                    lines = observer.consume(event)
+                except Exception:  # one odd event must not stop draining Claude
+                    failed = True
+                    lines = [("STREAM", "Event could not be processed; see private raw log")]
             if lines:
                 role, message = lines[-1]
                 observer.data["last_action"] = f"{role}: {message}"

@@ -244,80 +244,177 @@ PUNCTUATION = ";&|<>()`\n"
 MAX_SHELL_DEPTH = 4
 
 
+# Wrapper options whose argument is a separate token.
+PREFIX_OPTION_ARGS = {"-u", "--unset", "-C", "--chdir", "-s", "--signal", "-k", "--kill-after",
+                      "-a", "-n", "--adjustment", "-i", "-o", "-e"}
+
+
 def shell_payload(tokens):
     """Return the -c script of a (possibly prefixed) shell invocation, else None."""
     shell = next((i for i, token in enumerate(tokens) if Path(token).name in SHELLS), None)
     if shell is None:
         return None
     # Only simple wrappers and their options/assignments/durations may precede.
-    if not all(Path(token).name in SHELL_PREFIXES or token.startswith("-")
-               or re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*=.*|[0-9.]+[smhd]?", token)
-               for token in tokens[:shell]):
-        return None
-    script = False
-    for token in tokens[shell + 1:]:
-        if token.startswith("-") and not token.startswith("--") and len(token) > 1:
-            script = script or "c" in token[1:]
+    previous = ""
+    for token in tokens[:shell]:
+        if not (previous in PREFIX_OPTION_ARGS or Path(token).name in SHELL_PREFIXES or token.startswith("-")
+                or re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*=.*|[0-9.]+[smhd]?", token)):
+            return None
+        previous = token
+    script, rest = False, iter(tokens[shell + 1:])
+    for token in rest:
+        if token == "--":
+            token = next(rest, None)
+        elif token in ("--rcfile", "--init-file"):
+            next(rest, None)
             continue
-        return token if script else None
+        elif token.startswith("--"):
+            continue
+        elif len(token) > 1 and token[0] in "-+":
+            script = script or (token[0] == "-" and "c" in token[1:])
+            if token[-1] in "oO":
+                next(rest, None)  # -o NAME, -eo NAME, +O NAME
+            continue
+        if script:
+            return token or ""
+        return None
     # "-c" without a script cannot be classified.
     return "" if script else None
 
 
-HEREDOC = re.compile(r"(?<!<)<<(?!<)(-?)[ \t]*(?:'([A-Za-z_][A-Za-z0-9_]*)'|\"([A-Za-z_][A-Za-z0-9_]*)\"|\\([A-Za-z_][A-Za-z0-9_]*)|[A-Za-z_])")
+HEREDOC = re.compile(r"""<<(-?)[ \t]*(?:'([^'\n]+)'|"([^"\\$`\n]+)"|\\([^\s;&|<>()'"\\`]+)|([^\s;&|<>()'"\\`$]+))(?=[\s;&|<>()`]|$)""")
+# Inside "...", a ' in the word of ${name:-word} and its relatives is literal.
+DEFAULT_WORD = re.compile(r"\$\{!?[A-Za-z0-9_@*]+(?:\[[^]\n]*\])?:?[-=+?]")
 # A body is only data when its reader cannot run it: shells, eval/source and
 # remote shells execute it, and a pipe may feed it to one of those.
-HEREDOC_EXECUTORS = re.compile(r"(?:^|[\s;&|(])(?:\S*/)?(?:sh|bash|dash|zsh|ksh|eval|source|\.|ssh|xargs|exec)(?:\s|$)|\|")
+HEREDOC_EXECUTORS = re.compile(r"(?:^|[\s;&|(<>])(?:\S*/)?(?:sh|bash|dash|zsh|ksh|eval|source|\.|ssh|xargs|exec)(?=[\s;&|()<>]|$)|\|")
 
 
-def _heredocs(line):
-    """Return [(delimiter, dash)] for the heredocs of one line, or None when the
-    line must be analysed as written (unquoted delimiter, operator in quotes)."""
-    quote, i, found = None, 0, []
-    while i < len(line):
-        c = line[i]
-        if c == "\\" and quote != "'":
-            i += 2
+def _bodies(command, start, heredocs):
+    """Return the offset after the last heredoc body, or None when unterminated."""
+    for delimiter, dash, _ in heredocs:
+        while True:
+            if start >= len(command):
+                return None
+            end = command.find("\n", start)
+            end = len(command) if end < 0 else end
+            line, start = command[start:end], end + 1
+            if (line.lstrip("\t") if dash else line) == delimiter:
+                break
+    return min(start, len(command))
+
+
+def shell_text(command):
+    """The command as the shell reads it: line continuations joined, comments
+    removed, and the bodies of quoted heredocs (<<'EOF') dropped, which are
+    literal text for programs like python3, cat or git commit -F -. Bodies that
+    cannot be proven to be such data are copied as written and classified as
+    shell. Quoting is tracked across lines and into $(...) and backticks."""
+    out, stack, pending = [], [None], []  # stack: None, ', ", $', (, a (arithmetic), {, d ({ in "), `
+    i, n, line_start, word_start = 0, len(command), 0, True
+    while i < n:
+        c, context = command[i], stack[-1]
+        if context == "'":
+            if c == "'":
+                stack.pop()
+            out.append(c)
+            i += 1
             continue
-        if quote:
-            quote = None if c == quote else quote
-        elif c in "'\"":
-            quote = c
-        elif c == "<":
-            match = HEREDOC.match(line, i) if line.startswith("<<", i) else None
-            if match:
-                delimiter = match.group(2) or match.group(3) or match.group(4)
-                if delimiter is None:
-                    return None  # unquoted: the shell expands $(...) in the body
-                found.append((delimiter, match.group(1) == "-"))
-                i = match.end()
+        if c == "\\":
+            if command.startswith("\n", i + 1):
+                i += 2
                 continue
-        i += 1
-    return None if quote else found
-
-
-def strip_heredocs(command):
-    """Drop the bodies of quoted heredocs (<<'EOF'), which are literal text for
-    programs like python3, cat or git commit -F -. Anything that cannot be
-    proven to be such a body is left in place and classified as shell."""
-    lines, out, i = command.split("\n"), [], 0
-    while i < len(lines):
-        line = lines[i]
-        out.append(line)
-        i += 1
-        delimiters = _heredocs(line) if "<<" in line else None
-        if not delimiters or HEREDOC_EXECUTORS.search(line):
+            out.append(command[i:i + 2])
+            i, word_start = i + 2, False
             continue
-        end = i
-        for delimiter, dash in delimiters:
-            while end < len(lines) and (lines[end].lstrip("\t") if dash else lines[end]) != delimiter:
-                end += 1
-            if end >= len(lines):
-                break  # unterminated: keep the body so it fails closed
-            end += 1
-        else:
-            i = end
-    return "\n".join(out)
+        if context == "$'":
+            if c == "'":
+                stack.pop()
+            out.append(c)
+            i += 1
+            continue
+        if command.startswith("$((", i) or (context != '"' and command.startswith("((", i)):
+            size = 3 if c == "$" else 2
+            stack.extend("aa")
+            out.append(command[i:i + size])
+            i, word_start = i + size, False
+            continue
+        if command.startswith("$(", i):
+            stack.append("(")
+            out.append("$(")
+            i, word_start = i + 2, False
+            continue
+        if command.startswith("${", i):
+            literal = context in ('"', "d") and DEFAULT_WORD.match(command, i)
+            stack.append("d" if literal else "{")
+            out.append("${")
+            i, word_start = i + 2, False
+            continue
+        if c == "`":
+            if context == "`":
+                stack.pop()
+            else:
+                stack.append("`")
+            out.append(c)
+            i, word_start = i + 1, False
+            continue
+        if context == '"':
+            if c == '"':
+                stack.pop()
+            out.append(c)
+            i, word_start = i + 1, False
+            continue
+        # Only after blanks or ; is # surely a comment: after ) < > ( | & it can
+        # be literal, and keeping a real comment merely fails closed.
+        if (c == "#" and word_start and context in (None, "(", "`") and "=~" not in "".join(out[line_start:])
+                and not re.search(r"\w\[[^]\n]*$", "".join(out[line_start:]))):  # array subscript
+            while i < n and command[i] != "\n" and not ("`" in stack and command[i] == "`"):
+                i += 1
+            continue
+        if command.startswith("$'", i) and context != "d":
+            stack.append("$'")
+            out.append("$'")
+            i, word_start = i + 2, False
+            continue
+        if c == '"' or (c == "'" and context != "d"):
+            stack.append(c)
+        elif c == "(" and context not in ("{", "d"):
+            stack.append("a" if context == "a" else "(")
+        elif (c == ")" and context in ("(", "a")) or (c == "}" and context in ("{", "d")):
+            stack.pop()
+        elif command.startswith("<<<", i):
+            out.append("<<<")
+            i, word_start = i + 3, False
+            continue
+        elif command.startswith("<<", i) and context in (None, "(", "`"):
+            match = HEREDOC.match(command, i)
+            if not match:
+                raise ValueError("unclassifiable heredoc delimiter")
+            delimiter = match.group(2) or match.group(3) or match.group(4)
+            pending.append((delimiter or match.group(5), match.group(1) == "-",
+                            (len(out), delimiter is not None)))
+            out.append(match.group(0))
+            i, word_start = match.end(), False
+            continue
+        out.append(c)
+        i, word_start = i + 1, c in " \t\n;"
+        if c == "\n":
+            if pending:
+                end = _bodies(command, i, pending)
+                if end is None:
+                    out.append(command[i:])  # unterminated: keep it so it fails closed
+                    break
+                data = (all(quoted for _, _, (_, quoted) in pending)
+                        and not HEREDOC_EXECUTORS.search("".join(out[line_start:])))
+                if data:
+                    # Replace the operator too, so a second pass finds no body to drop.
+                    for _, _, (index, _) in pending:
+                        out[index] = "< heredoc"
+                else:
+                    out.append(command[i:end])
+                i, pending = end, []
+            line_start = len(out)
+    return "".join(out)
 
 
 def shell_segments(command, depth=0):
@@ -325,7 +422,7 @@ def shell_segments(command, depth=0):
     and command substitutions. Raises ValueError when it cannot classify."""
     if depth > MAX_SHELL_DEPTH:
         raise ValueError("nested shell depth exceeded")
-    command = strip_heredocs(command)
+    command = shell_text(command)
     parts = []
     for part in _segments(command):
         parts.extend(expand_argv(part, depth))
@@ -406,23 +503,73 @@ def names(tokens):
     return [Path(x).name for x in tokens]
 
 
+def lookup_only(tokens):
+    return len(tokens) > 1 and tokens[0] == "command" and tokens[1] in ("-v", "-V")
+
+
+def package_command(tokens):
+    """Installing or inspecting a package that happens to be named like a runner."""
+    n = names(tokens)
+    if n[:2] in (["uv", "add"], ["uv", "remove"]):
+        return True
+    pip = next((i for i, x in enumerate(n) if x in ("pip", "pip3")), None)
+    if pip is None or not (pip == 0 or (n[0] == "uv" and pip == 1)
+                           or (n[0].startswith("python") and n[pip - 1] == "-m")):
+        return False
+    verb = next((x for x in n[pip + 1:] if not x.startswith("-")), "")
+    return verb in ("install", "uninstall", "show", "download")
+
+
 def recognized_test(tokens):
     n = names(tokens)
-    if not n:
+    if not n or lookup_only(tokens) or package_command(tokens):
         return False
-    if n[0] in {"grep", "rg", "cat", "sed", "head", "tail", "echo", "printf", "git", "pgrep"}:
+    if n[0] in {"grep", "rg", "cat", "sed", "head", "tail", "echo", "printf", "git", "pgrep",
+                "ls", "wc", "stat", "du", "file", "which", "type"}:
         return False
     if any(x in {"pytest", "py.test", "unittest", "tox", "nox", "ctest", "jest", "vitest", "rspec"} for x in n):
         return True
     return any(x in {"npm", "pnpm", "yarn", "bun", "make", "go", "cargo", "dotnet", "mvn", "gradle", "gradlew", "bazel", "playwright"} for x in n) and any(x == "test" or x.startswith("test:") for x in n)
 
 
+def operands(tokens, value_options):
+    """Non-option arguments, skipping the values of the given options."""
+    rest = iter(tokens)
+    for token in rest:
+        if token in value_options:
+            next(rest, None)
+        elif not token.startswith("-"):
+            yield token
+
+
+def git_push(tokens):
+    for i, name in enumerate(names(tokens)):
+        if name != "git":
+            continue
+        words = list(operands(tokens[i + 1:], {"-C", "-c", "--git-dir", "--work-tree", "--namespace",
+                                               "--config-env", "--attr-source", "--super-prefix"}))
+        if words and ("$" in words[0] or "`" in words[0]) and "push" in words:
+            return True  # an expansion may vanish, leaving a later word as the subcommand
+        if words and (words[0] in ("push", "send-pack") or (words[0] in ("subtree", "lfs", "annex", "subrepo", "flow") and "push" in words[1:])):
+            return True
+    return False
+
+
 def remote_write(tokens):
+    if lookup_only(tokens):
+        return False
     n = names(tokens)
-    if "git" in n and "push" in n:
+    if git_push(tokens):
         return True
     if "gh" in n:
-        if "api" in n:
+        words = list(operands(tokens[n.index("gh") + 1:], {"-R", "--repo"}))
+        nouns = {"issue", "pr", "run", "repo", "release", "workflow", "label", "project", "gist", "cache",
+                 "ruleset", "secret", "variable"}
+        if words[:1] in (["search"], ["status"]) or (words[:1] and words[0] in nouns
+                                                      and words[1:2] in (["list"], ["view"], ["status"], ["checks"], ["diff"])):
+            return False
+        # Flags such as -X POST may come before api; "--label api" is not that command.
+        if "api" in n and not (words[:1] and words[0] in nouns):
             # Permit ordinary GET requests; GraphQL and requests with bodies are
             # intentionally excluded in local mode, even if they might be reads.
             return "graphql" in n or any(x in {"-f", "-F", "--field", "--raw-field", "--input", "-X", "--method"} or x.startswith(("--field=", "--raw-field=", "--input=", "--method=", "-X", "-f", "-F")) for x in tokens)
@@ -436,6 +583,8 @@ def ci_watch(tokens):
 
 
 def detached_command(tokens):
+    if lookup_only(tokens):
+        return False
     n = names(tokens)
     # Recognize the direct command and common prefixes; not a shell sandbox.
     if n and n[0] in {"env", "timeout", "command", "exec"}:
@@ -491,9 +640,8 @@ def pretool(data, run, launcher):
         return deny("Use a simple, parseable foreground command, without shell background jobs")
     # The supported wrapper invocation is deliberately a single argv command,
     # optionally preceded by `cd PLAIN_PATH &&` to enter the intended worktree.
-    # Heredoc bodies are data; strip once here (never twice: a second pass over
-    # already-stripped text could swallow a real command as a "body").
-    plain = strip_heredocs(command)
+    # Comments, continuations and data heredocs are resolved as the shell would.
+    plain = shell_text(command)
     entry = CD_PREFIX.match(plain)
     wrapper = plain[entry.end():] if entry else plain
     top = _segments(wrapper)

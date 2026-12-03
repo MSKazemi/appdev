@@ -78,7 +78,7 @@ class DashboardTests(unittest.TestCase):
             if argv[0] != "gh":
                 return real(argv, **kwargs)
             seen.update(kwargs["env"])
-            return subprocess.CompletedProcess(argv, 0, "[]", "")
+            return subprocess.CompletedProcess(argv, 0, b"[]", b"")
         with mock.patch.object(D.subprocess, "run", fake):
             D.command(self.root, "gh", "issue", "list")
         self.assertEqual(seen["GH_REPO"], "github.com/me/fork")
@@ -92,6 +92,11 @@ class DashboardTests(unittest.TestCase):
         self.assertIsNone(D.ongoing([], False, [], repo))
         self.assertIsNone(D.ongoing([], False, None, dict(repo, pulls=[])))
         self.assertEqual(len(D.ongoing([99], True, [], repo)), 1)
+
+    def test_carriage_return_in_a_subject_is_not_a_new_record(self):
+        self.commit("fix\rsecond")
+        subjects = [c["subject"] for c in D.commits(self.root, D.dt.date.today())]
+        self.assertIn("fix\rsecond", subjects)
 
     def test_watch_survives_a_briefly_unknown_state(self):
         states = iter(["UNKNOWN", "RUNNING", "UNKNOWN", "FINALIZED"])

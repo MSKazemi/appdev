@@ -64,11 +64,11 @@ def command(root, *argv):
             return None
         env["GH_REPO"] = name
     try:
-        done = subprocess.run(argv, cwd=root, capture_output=True, text=True, errors="replace",
-                              timeout=15, env=env)
+        done = subprocess.run(argv, cwd=root, capture_output=True, timeout=15, env=env)
     except (OSError, subprocess.SubprocessError):
         return None
-    return done.stdout if done.returncode == 0 else None
+    # No newline translation: a carriage return inside a subject is not a new record.
+    return done.stdout.decode("utf-8", "replace") if done.returncode == 0 else None
 
 
 def branches(root):

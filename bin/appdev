@@ -352,6 +352,17 @@ except (OSError, ValueError):
     sys.exit(1)
 PY
 }
+# A process left behind by a run keeps its inherited lock; name it.
+lock_holders() {
+  local fd pid seen=' '
+  for fd in /proc/[0-9]*/fd/*; do
+    [[ $fd -ef "$state/run.lock" ]] 2>/dev/null || continue
+    pid=${fd#/proc/}; pid=${pid%%/*}
+    [[ $pid == "$$" || $pid == "$BASHPID" || $seen == *" $pid "* || ! -r /proc/$pid/comm ]] && continue
+    seen+="$pid "
+    printf 'Lock held by process %s (%s)\n' "$pid" "$(< "/proc/$pid/comm")"
+  done
+}
 case "$mode" in
   status)
     run_rc=0
@@ -364,6 +375,7 @@ case "$mode" in
     elif [[ -n "$run" && -f "$run/exit-code" ]]; then
       if [[ -f "$run/outcome.json" ]]; then
         printf 'FINALIZED (launcher lock still held)\n'
+        lock_holders 9>&-
       else
         printf 'FINALIZING (launcher lock held)\n'
       fi
@@ -510,7 +522,10 @@ case "$mode" in
   start)
     effort=${APPDEV_EFFORT:-high}
     case $effort in low|medium|high|xhigh|max) ;; *) die 'APPDEV_EFFORT must be low, medium, high, xhigh or max' ;; esac
-    flock -n 9 || die 'another appdev launcher is active for this local repository'
+    if ! flock -n 9; then
+      lock_holders 9>&- >&2
+      die 'another appdev launcher is active for this local repository'
+    fi
     prompt="$script_dir/../AUTONOMOUS_DEVELOPMENT_MASTER_PROMPT.md"
     [[ -s "$prompt" ]] || die "master prompt missing: $prompt"
     [[ -s "$monitor" ]] || die "monitor missing: $monitor"
