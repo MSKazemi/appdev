@@ -4,6 +4,8 @@ Notable changes to AppDev. The project is an experimental alpha; versions follow
 
 ## [Unreleased]
 
+## [0.5.1-alpha] - 2026-12-04
+
 ### Fixed
 - `start --recover` summarized the new, empty run instead of the previous one.
 - `check` prints the permission rule a run needs, and the README documents it.
@@ -156,7 +158,8 @@ First tagged alpha. It also includes all earlier launcher, guard, monitor and do
 - Cite the Agent SDK run_id ordering contract at both comparisons in the monitor and agent registry.
 - README notes that `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS` does not cover MCP tasks, so in publish mode a background MCP task can outlive a graceful drain.
 
-[Unreleased]: https://github.com/MSKazemi/appdev/compare/v0.5.0-alpha...HEAD
+[Unreleased]: https://github.com/MSKazemi/appdev/compare/v0.5.1-alpha...HEAD
+[0.5.1-alpha]: https://github.com/MSKazemi/appdev/compare/v0.5.0-alpha...v0.5.1-alpha
 [0.5.0-alpha]: https://github.com/MSKazemi/appdev/compare/v0.4.0-alpha...v0.5.0-alpha
 [0.4.0-alpha]: https://github.com/MSKazemi/appdev/compare/v0.3.2-alpha...v0.4.0-alpha
 [0.3.2-alpha]: https://github.com/MSKazemi/appdev/compare/v0.3.1-alpha...v0.3.2-alpha
