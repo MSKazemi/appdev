@@ -65,7 +65,7 @@ jobs:
           printf '%s\n' "$dir" "$dir/py/bin" >> "$GITHUB_PATH"
 
       - name: ShellCheck (warnings and errors)
-        run: shellcheck --severity=warning bin/appdev tests/*.sh scripts/*.sh
+        run: shellcheck --severity=warning bin/appdev install.sh tests/*.sh scripts/*.sh
 
       - name: Ruff (correctness rules in ruff.toml)
         run: ruff check --no-cache bin tests

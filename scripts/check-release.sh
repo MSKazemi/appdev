@@ -50,6 +50,8 @@ PYTHONPYCACHEPREFIX="$tmp/pycache" python3 -m py_compile bin/*.py tests/*.py
 PYTHONDONTWRITEBYTECODE=1 bash tests/test_appdev.sh
 PYTHONDONTWRITEBYTECODE=1 python3 tests/test_appdev_guard.py
 PYTHONDONTWRITEBYTECODE=1 python3 tests/test_appdev_dashboard.py
+bash -n install.sh
+PYTHONDONTWRITEBYTECODE=1 bash tests/test_install.sh
 [[ $(git rev-parse HEAD) == "$head" ]] || fail 'HEAD changed during verification'
 if [[ $mode == release ]]; then
   status=$(git status --porcelain=v1 --untracked-files=all) || fail 'cannot inspect final working tree'

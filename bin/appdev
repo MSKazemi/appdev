@@ -4,7 +4,21 @@ set -euo pipefail
 umask 077
 
 die() { printf 'appdev: %s\n' "$*" >&2; exit 1; }
-usage() { printf 'Usage: appdev check | start [1-6] [--publish] [--recover] [--issues=N[,N...]] [--allow-opus] [--unattended] [--hours=N] [--review-specialist=NAME] [--native-sandbox] [--native-metrics] | status [--github] | agents [--watch|--follow] | dashboard [--watch] [--github] | issues [--watch|--follow] [--today] | logs [--follow] [--raw] [--lines N] [--color auto|always|never] | stop | recover | test -- COMMAND [ARG...]\n       appdev --repo PATH {status|agents|dashboard|logs|issues} [OPTIONS]\nThe --repo selector is for monitoring only; PATH is a local application checkout.\nStop requests a graceful drain; it does not kill processes.\n'; }
+usage() { printf 'Usage: appdev version | update [--check] [--main|--release] | check | start [1-6] [--publish] [--recover] [--issues=N[,N...]] [--allow-opus] [--unattended] [--hours=N] [--review-specialist=NAME] [--native-sandbox] [--native-metrics] | status [--github] | agents [--watch|--follow] | dashboard [--watch] [--github] | issues [--watch|--follow] [--today] | logs [--follow] [--raw] [--lines N] [--color auto|always|never] | stop | recover | test -- COMMAND [ARG...]\n       appdev --repo PATH {status|agents|dashboard|logs|issues} [OPTIONS]\nThe --repo selector is for monitoring only; PATH is a local application checkout.\nStop requests a graceful drain; it does not kill processes.\n'; }
+# The installed command is a symlink; resolve it to find the other files.
+self=$(readlink -f -- "${BASH_SOURCE[0]}")
+install_dir=$(dirname -- "$(dirname -- "$self")")
+# Neither command needs a target checkout.
+case "${1:-}" in
+  version|--version)
+    [[ $# -eq 1 ]] || die 'unexpected arguments'
+    printf 'appdev %s\n' "$(git -C "$install_dir" describe --tags --always --dirty 2>/dev/null || printf unknown)"
+    printf 'Location: %s\n' "$install_dir"
+    exit 0 ;;
+  update)
+    shift
+    exec bash "$install_dir/scripts/update.sh" "$install_dir" "$@" ;;
+esac
 checkout=.
 if [[ ${1:-} == --repo ]]; then
   [[ $# -ge 3 && -n $2 ]] || die 'use appdev --repo PATH status|agents|dashboard|logs|issues [OPTIONS]'
@@ -243,7 +257,7 @@ preflight() {
   # Forks, renames and extra clones of AppDev itself are refused by content
   # and by Git identity, not only by the canonical repository name.
   local install install_common
-  install=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
+  install=$install_dir
   [[ ! -f "$root/AUTONOMOUS_DEVELOPMENT_MASTER_PROMPT.md" || ! -f "$root/bin/appdev_guard.py" ]] || die 'run from an application repository, not an AppDev checkout'
   install_common=$(git -C "$install" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || install_common=''
   [[ -z $install_common || $install_common != "$common" ]] || die 'run from an application repository, not the AppDev installation'
@@ -276,7 +290,7 @@ if [[ $mode == check || $mode == start ]]; then
   preflight
   [[ $mode != check ]] || exit 0
 fi
-script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
+script_dir=$(cd -- "$(dirname -- "$self")" && pwd -P)
 monitor="$script_dir/appdev_monitor.py"
 agents="$script_dir/appdev_agents.py"
 guard="$script_dir/appdev_guard.py"
