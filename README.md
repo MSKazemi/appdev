@@ -110,7 +110,11 @@ Scoped runs suit a large backlog where most items need people, hardware or appro
 
 ### Shared test lock
 
+`appdev test --tail N -- COMMAND` prints only the last N lines (1-999), saves the whole output privately beside the run and exits with the command status.
+
 Admitted tests share one lock per repository. Running a full suite by hand through `appdev test` while a run is active makes the run's tests wait, and after 480 seconds fail with exit 75. That message and `appdev status` name the holding process, how long it has held the lock, its worktree and its command.
+
+A `start --recover` run also gets `previous-summary.md`: the earlier outcome, checkpoint note, worker reports and worktrees changed since. It is private and unverified.
 
 ### Ship prepared work and clean up branches
 

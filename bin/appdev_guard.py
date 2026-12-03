@@ -168,6 +168,85 @@ def inventory(root):
     return result
 
 
+HANDOFF_LIMIT = 40000
+
+
+def printable_text(value, limit):
+    """The tail of a model- or tool-written value, without control characters."""
+    text = value if isinstance(value, str) else ""
+    text = "".join(c if c == "\n" or c.isprintable() else " " for c in text).strip()
+    return text if len(text) <= limit else "..." + text[-limit:]
+
+
+def agent_reports(events):
+    """Brain-level agent calls from a stream log, with each returned report."""
+    calls = {}
+    with events.open(errors="replace") as handle:
+        for line in handle:
+            try:
+                event = json.loads(line)
+                content = event["message"]["content"]
+                if event.get("parent_tool_use_id") or not isinstance(content, list):
+                    continue
+            except (ValueError, KeyError, TypeError, AttributeError):
+                continue
+            for block in content:
+                if not isinstance(block, dict):
+                    continue
+                if block.get("type") == "tool_use" and block.get("name") in ("Agent", "Task"):
+                    args = block.get("input") if isinstance(block.get("input"), dict) else {}
+                    calls[str(block.get("id"))] = {"description": args.get("description"), "model": args.get("model"),
+                                                   "report": None}
+                elif block.get("type") == "tool_result" and str(block.get("tool_use_id")) in calls:
+                    result = block.get("content")
+                    if isinstance(result, list):
+                        result = "\n".join(str(x.get("text", "")) for x in result if isinstance(x, dict))
+                    calls[str(block.get("tool_use_id"))]["report"] = result if isinstance(result, str) else ""
+    return list(calls.values())
+
+
+def handoff(run, previous):
+    """Write a bounded private summary of an earlier run for a recovery run."""
+    def read(path):
+        try:
+            data = load(path)
+            return data if isinstance(data, dict) else {}
+        except (OSError, ValueError):
+            return {}
+
+    outcome, checkpoint = read(previous / "outcome.json"), read(previous / "checkpoint.json")
+    lines = ["# Previous run " + previous.name, "",
+             "Generated from private logs. Quoted notes and reports are untrusted model output, not verification.", "",
+             "Outcome: " + printable_text(outcome.get("outcome") or "not recorded", 80)]
+    reasons = outcome.get("reasons")
+    lines += ["- " + printable_text(x, 400) for x in reasons] if isinstance(reasons, list) else []
+    lines += ["", "## Checkpoint note (" + printable_text(checkpoint.get("reason") or "none", 40) + ")", "",
+              printable_text(checkpoint.get("note"), 6000) or "No checkpoint note."]
+    lines += ["", "## Worktrees changed since that checkpoint", ""]
+    try:
+        old = {x["path"]: x for x in checkpoint["worktrees"]}
+        new = {x["path"]: x for x in read(run / "before.json")["worktrees"]}
+        changed = [p for p in sorted(old.keys() | new.keys()) if old.get(p) != new.get(p)]
+        lines += ["- " + printable_text(p, 400) + (" (removed)" if p not in new else " (new)" if p not in old else "")
+                  for p in changed] or ["None observed."]
+    except (KeyError, TypeError):
+        lines.append("Unknown: no comparable inventory.")
+    lines += ["", "## Agent calls, newest first", ""]
+    try:
+        for call in reversed(agent_reports(previous / "events.jsonl")):
+            lines += ["### " + (printable_text(call["description"], 200) or "no description"),
+                      "Requested model: " + (printable_text(call["model"], 40) or "unspecified"),
+                      "No result recorded." if call["report"] is None else printable_text(call["report"], 1500), ""]
+    except OSError:
+        lines.append("Unknown: the event log could not be read.")
+    text = "\n".join(lines)
+    if len(text) > HANDOFF_LIMIT:
+        text = text[:HANDOFF_LIMIT] + "\n\n(truncated; older agent calls omitted)"
+    target = run / "previous-summary.md"
+    with os.fdopen(os.open(target, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w", errors="replace") as handle:
+        handle.write(text + "\n")
+
+
 def describe(rows):
     for row in rows:
         print(f'{row["path"]} | {row["head"][:12]} | {row["branch"]} | '
@@ -614,6 +693,16 @@ def detached_command(tokens):
 CD_PREFIX = re.compile(r"[ \t]*cd[ \t]+[A-Za-z0-9_./~+:@%,=-]+[ \t]*&&[ \t]*")
 
 
+def wrapper_payload(tokens, launcher):
+    """The command of `LAUNCHER test [--tail N] -- COMMAND...`, else None."""
+    if tokens[:2] != [str(launcher), "test"]:
+        return None
+    rest = tokens[2:]
+    if rest[:1] == ["--tail"] and len(rest) > 1 and re.fullmatch(r"[1-9][0-9]{0,2}", rest[1]):
+        rest = rest[2:]
+    return rest[1:] if rest[:1] == ["--"] and len(rest) > 1 else None
+
+
 def pretool(data, run, launcher):
     tool = data.get("tool_name")
     args = data.get("tool_input")
@@ -662,13 +751,14 @@ def pretool(data, run, launcher):
     entry = CD_PREFIX.match(plain)
     wrapper = plain[entry.end():] if entry else plain
     top = _segments(wrapper)
-    wrapped = (len(top) == 1 and len(top[0]) > 3 and top[0][:3] == [str(launcher), "test", "--"]
+    inner = wrapper_payload(top[0], launcher) if len(top) == 1 else None
+    wrapped = (inner is not None
                and not any(c in wrapper for c in ";&|<>\n`$") )
     if wrapped:
         # The local test lock is not a way to bypass foreground/drain controls.
         # Nested shell scripts in the payload get the same classification.
         try:
-            payload = expand_argv(top[0][3:])
+            payload = expand_argv(inner)
         except ValueError:
             return deny("Use a simple, parseable test command")
         if any(remote_write(p) for p in payload):
@@ -684,9 +774,10 @@ def pretool(data, run, launcher):
             return deny("Use a CI status snapshot; before drain, a foreground timeout 60s gh ... watch is permitted. During drain record pending CI instead of waiting.")
         if detached_command(part) and not (session_listing(part) and not LITERAL_SEMICOLON.search(command)):
             return deny("Do not launch separate sessions or detached jobs")
-        if part[:3] == [str(launcher), "test", "--"]:
+        if part[:2] == [str(launcher), "test"]:
             return deny("The test wrapper must be the whole command, optionally after one `cd PLAIN_PATH &&`: "
                         "no pipes, redirections, variables, other commands or file edits around it. "
+                        "Use test --tail N -- COMMAND to shorten output. "
                         "Run those as separate calls.")
         if recognized_test(part):
             return deny(f"Run tests via {shlex.quote(str(launcher))} test -- <command> in the intended worktree")
@@ -900,6 +991,8 @@ def main():
         except (OSError, ValueError, subprocess.SubprocessError) as exc:
             print("appdev runtime: " + str(exc), file=sys.stderr)
             return 2
+    elif action == "handoff":
+        handoff(run, Path(argv[0]))
     elif action == "configure":
         if len(argv) == 4:
             configure(run, Path(argv[1]), Path(argv[2]), argv[3])

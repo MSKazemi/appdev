@@ -373,6 +373,35 @@ class GuardTests(unittest.TestCase):
             with self.subTest(command=command):
                 self.assertTrue(self.denied("Bash", command=command))
 
+    def test_tail_wrapper_admission(self):
+        prefix = shlex.quote(str(LAUNCHER)) + " test --tail 15 -- "
+        self.assertFalse(self.denied("Bash", command=prefix + "uv run pytest tests/test_a.py"))
+        for command in (prefix + "pytest tests | tail -5", prefix + "pytest tests > log", prefix + "git push origin main",
+                        prefix + "nohup pytest", shlex.quote(str(LAUNCHER)) + " test --tail x -- pytest",
+                        shlex.quote(str(LAUNCHER)) + " test --tail 15 pytest"):
+            with self.subTest(command=command):
+                self.assertTrue(self.denied("Bash", command=command))
+
+    def test_handoff_summarizes_an_interrupted_run(self):
+        previous = self.run_dir.parent / "run.previous"
+        previous.mkdir()
+        G.save(previous / "outcome.json", {"outcome": "RECOVERY_REQUIRED", "reasons": ["CLI or monitor failed"]})
+        G.save(previous / "checkpoint.json", {"reason": "finished", "note": "note text", "worktrees": []})
+        call = lambda i, name: {"type": "assistant", "message": {"content": [
+            {"type": "tool_use", "id": i, "name": "Agent", "input": {"description": name, "model": "haiku", "prompt": "PRIVATE"}}]}}
+        done = {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "a", "content": [{"type": "text", "text": "worker \x1b report"}]}]}}
+        (previous / "events.jsonl").write_text("".join(json.dumps(x) + "\n" for x in (call("a", "first"), done, call("b", "second"))) + "not json\n")
+        G.handoff(self.run_dir, previous)
+        target = self.run_dir / "previous-summary.md"
+        text = target.read_text()
+        for expected in ("RECOVERY_REQUIRED", "note text", "worker   report", "No result recorded.", str(self.linked)):
+            self.assertIn(expected, text)
+        self.assertNotIn("PRIVATE", text)
+        self.assertLess(text.index("### second"), text.index("### first"))
+        self.assertEqual(target.stat().st_mode & 0o777, 0o600)
+        G.handoff(self.run_dir, previous.parent / "missing")
+        self.assertIn("not recorded", target.read_text())
+
     def test_result_event_required(self):
         self.hook("SessionStart")
         G.save(self.run_dir / "checkpoint.json", {"time": time.time(), "reason": "finished",

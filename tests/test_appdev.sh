@@ -808,3 +808,15 @@ git init -q -b main "$work/holder"
   [[ $message == *'No current holder record'* && $message != *stale-command* ]]
 )
 printf 'PASS test lock holder is named and stale records are ignored\n'
+(
+  cd "$work/holder"
+  unset APPDEV_DRAIN_FILE
+  rm -f .git/appdev/test.holder
+  rc=0; out=$(bash "$appdev" test --tail 2 -- bash -c 'printf "one\ntwo\nthree\n"; exit 7' 2>"$work/tail.err") || rc=$?
+  [[ $rc == 7 && $out == $'two\nthree' ]]
+  log=$(sed -n 's/.*full test output: //p' "$work/tail.err")
+  [[ $(head -n 1 "$log") == one && $(stat -c %a "$log") == 600 ]]
+  rc=0; bash "$appdev" test --tail 0 -- true 2>/dev/null || rc=$?
+  [[ $rc == 1 ]]
+)
+printf 'PASS tail output keeps the full private log and the exit status\n'
