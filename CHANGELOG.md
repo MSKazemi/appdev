@@ -4,6 +4,10 @@ Notable changes to AppDev. The project is an experimental alpha; versions follow
 
 ## [Unreleased]
 
+### Fixed
+- The guard no longer refuses the read-only listings `tmux ls`, `tmux list-sessions`, `screen -ls` and `screen -list`, which a recovering run uses to look for leftover sessions.
+- The run prompt now warns that an unchanged isolated worktree can be removed when its worker returns.
+
 ## [0.4.0-alpha] - 2026-12-03
 
 ### Installation

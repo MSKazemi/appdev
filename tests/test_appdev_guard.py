@@ -361,6 +361,18 @@ class GuardTests(unittest.TestCase):
         self.assertTrue(self.denied("Bash", command="timeout 60s gh run watch 123"))
         self.assertFalse(self.denied("Bash", command="gh run view 123"))
 
+    def test_session_listings_are_read_only(self):
+        for command in ("tmux ls", "tmux list-sessions", "screen -ls", "screen -list",
+                        "tmux ls 2>/dev/null; git stash list", "tmux ls 2>&1 | head"):
+            with self.subTest(command=command):
+                self.assertFalse(self.denied("Bash", command=command))
+        prefix = shlex.quote(str(LAUNCHER)) + " test -- "
+        for command in ("tmux", "tmux new -d x", "tmux ls -F '#(touch x)'", "tmux -L other ls", "screen",
+                        "screen -dmS x sleep 9", "env tmux ls", "tmux ls \\; new -d x", "tmux ls ';' new -d x",
+                        'tmux ls ";" new -d x', "bash -c 'tmux ls \\; new -d x'", prefix + "tmux ls"):
+            with self.subTest(command=command):
+                self.assertTrue(self.denied("Bash", command=command))
+
     def test_result_event_required(self):
         self.hook("SessionStart")
         G.save(self.run_dir / "checkpoint.json", {"time": time.time(), "reason": "finished",
