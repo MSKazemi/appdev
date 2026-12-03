@@ -7,16 +7,18 @@ Notable changes to AppDev. The project is an experimental alpha; versions follow
 ### Added
 - `appdev test --tail N -- COMMAND` prints the end of the output, saves all of it and keeps the exit status.
 - A recovery run receives a bounded private summary of the previous run.
+- `appdev ship [--branches=...]` publishes work already prepared on local branches: commit, push, pull request and merge within target policy.
+- `appdev clean [--yes] [--remote] [--worktrees]` previews or deletes branches whose content the default branch already holds, recording every deleted tip; `--clean[=remote]` runs it after a verified publish run that finished.
+
+### Changed
+- The exit-75 test-lock message and `status` name the lock holder.
+- Documents that assert project status, capabilities, security or approvals are routed to Sonnet as `complex:` work.
 
 ### Fixed
 - The guard no longer refuses the read-only listings `tmux ls`, `tmux list-sessions`, `screen -ls` and `screen -list`, which a recovering run uses to look for leftover sessions.
 - The run prompt now warns that an unchanged isolated worktree can be removed when its worker returns.
 - After a session that ends on an error, `final-report.md` keeps the earlier longer report first, under a warning, instead of leading with the error.
 - A session that ends on an API error is named as such in the run outcome.
-
-### Changed
-- The exit-75 test-lock message and `status` name the lock holder.
-- Documents that assert project status, capabilities, security or approvals are routed to Sonnet as `complex:` work.
 
 ## [0.4.0-alpha] - 2026-12-03
 
