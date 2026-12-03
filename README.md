@@ -108,6 +108,10 @@ appdev start 2 --issues=12 --allow-opus  # also permit rare Opus escalation
 
 Scoped runs suit a large backlog where most items need people, hardware or approval. Routing stays Haiku first, then Sonnet. `--allow-opus` additionally admits `critical:` dispatches with `model: opus` for that run only; it uses more of your subscription quota. Scope is an instruction to the Brain, not a guard-enforced restriction.
 
+### Shared test lock
+
+Admitted tests share one lock per repository. Running a full suite by hand through `appdev test` while a run is active makes the run's tests wait, and after 480 seconds fail with exit 75. That message and `appdev status` name the holding process, how long it has held the lock, its worktree and its command.
+
 ### Dashboard
 
 ```bash

@@ -91,6 +91,9 @@ def format_logs():
 
 REPORT_FILE = "final-report.md"
 EARLIER_HEADING = "## Earlier, longer report from this run"
+ERROR_NOTICE = ("**This session ended on an error after the report below was written. "
+                "Treat the run as incomplete and check `appdev status`.**")
+ERROR_HEADING = "## How the session ended"
 # A followed run ends when it is finalized, superseded, or its launcher is gone.
 FOLLOW_END = {"FINALIZED", "HISTORICAL", "NOT_RUNNING"}
 FOLLOW_POLL = 0.5
@@ -241,12 +244,15 @@ class Observer:
         if len(text) > len(self.earlier_report):
             self.earlier_report = text
 
-    def report_to_save(self, text):
-        """The newest report, followed by a longer earlier one so a short follow-up cannot erase it."""
+    def report_to_save(self, text, failed=False):
+        """The newest report, followed by a longer earlier one so a short follow-up cannot erase it.
+        After a failed session the earlier report stays first, under a warning."""
         earlier = self.earlier_report
         self.keep_earlier(text)
         if len(earlier) <= len(text) or earlier.strip() in text:
             return text, False
+        if failed:
+            return f"{ERROR_NOTICE}\n\n{earlier.rstrip()}\n\n---\n\n{ERROR_HEADING}\n\n{text}", True
         return f"{text.rstrip()}\n\n---\n\n{EARLIER_HEADING}\n\n{earlier}", True
 
     def consume(self, event):
@@ -369,14 +375,16 @@ class Observer:
                 d["result"] += " (error reported)"
             lines.append(("RESULT", d["result"] + "; not merge verification"))
             report = event.get("result")
+            failed = event.get("is_error") is True
+            d["api_error"] = failed and isinstance(report, str) and report.lstrip().startswith("API Error")
             message = clean(report, 1200)
             kept_earlier = False
             if not message and self.last_brain_raw:
                 # Some sessions end with an empty result; keep the Brain's last message.
-                self.final_report, kept_earlier = self.report_to_save(self.last_brain_raw)
+                self.final_report, kept_earlier = self.report_to_save(self.last_brain_raw, failed)
                 lines.append(("RESULT", f"No report text in the result event; saved the Brain's last message to {REPORT_FILE}"))
             if message:
-                self.final_report, kept_earlier = self.report_to_save(report)
+                self.final_report, kept_earlier = self.report_to_save(report, failed)
                 shown = self.last_brain_text
                 if shown and message[:200] == shown[:200]:
                     lines.append(("RESULT", f"Final report is the Brain message above; full text: {REPORT_FILE}"))
@@ -384,7 +392,8 @@ class Observer:
                     longer = len(clean(report, 1_000_000)) > len(message)
                     lines.append(("RESULT", message + (f" ... (truncated; full text: {REPORT_FILE})" if longer else "")))
             if kept_earlier:
-                lines.append(("RESULT", f"A longer earlier report is kept at the end of {REPORT_FILE}"))
+                where = "first, under a warning, in" if failed else "at the end of"
+                lines.append(("RESULT", f"A longer earlier report is kept {where} {REPORT_FILE}"))
         return lines
 
 

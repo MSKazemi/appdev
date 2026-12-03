@@ -315,6 +315,45 @@ if [[ ! -e "$state" && ! -L "$state" ]]; then
   esac
 fi
 mkdir -p -- "$state"
+printable() { LC_ALL=C tr -c '[:print:]' ' ' | head -c 200; }
+# Informational only: admission is decided by the lock, never by this record.
+record_test_holder() {
+  local run=${APPDEV_DRAIN_FILE:-}
+  run=${run%/drain.request}
+  {
+    printf '%s\n' "$$" "$(date +%s)"
+    printf '%s' "${run##*/}" | printable; printf '\n'
+    printf '%s' "$PWD" | printable; printf '\n'
+    printf '%s ' "$@" | printable
+  } > "$state/test.holder.$$" 2>/dev/null && mv -f -- "$state/test.holder.$$" "$state/test.holder" 2>/dev/null || true
+}
+# Describe who holds the test lock. The record counts only while its process
+# still has the lock file open; otherwise it is stale and is not shown.
+test_lock_holder() {
+  local pid='' started='' run='' dir='' command='' origin
+  if [[ -f "$state/test.holder" ]]; then
+    { read -r pid; read -r started; read -r run; read -r dir; read -r command; } < "$state/test.holder" 2>/dev/null || true
+  fi
+  if [[ $pid =~ ^[0-9]+$ && $started =~ ^[0-9]+$ && /proc/$pid/fd/7 -ef "$state/test.lock" ]]; then
+    origin="run $run"
+    [[ -n $run ]] || origin='started outside a run'
+    printf 'Test lock held by process %s for %s s (%s)\n  worktree: %s\n  command: %s\n' "$pid" "$(( $(date +%s) - started ))" "$origin" "$dir" "$command"
+  else
+    printf 'No current holder record. Processes with the lock file open (may include waiters):\n'
+    lock_holders "$state/test.lock"
+  fi
+}
+# A process left behind by a run keeps its inherited lock; name it.
+lock_holders() {
+  local file=${1:-$state/run.lock} fd pid seen=' '
+  for fd in /proc/[0-9]*/fd/*; do
+    [[ $fd -ef "$file" ]] 2>/dev/null || continue
+    pid=${fd#/proc/}; pid=${pid%%/*}
+    [[ $pid == "$$" || $pid == "$BASHPID" || $seen == *" $pid "* || ! -r /proc/$pid/comm ]] && continue
+    seen+="$pid "
+    printf 'Lock held by process %s (%s)\n' "$pid" "$(< "/proc/$pid/comm")"
+  done
+}
 # Test lock is independent of the controller lock. All admitted local tests
 # share it across linked worktrees. No shell eval and no silent timeout.
 if [[ $mode == test ]]; then
@@ -324,11 +363,15 @@ if [[ $mode == test ]]; then
   exec 7>>"$state/test.lock"
   if ! flock -w "$wait" -E 75 7; then
     printf 'appdev: another local test still holds the lock after %s s; this command did not run. Retry when it finishes.\n' "$wait" >&2
+    exec 7>&-
+    test_lock_holder >&2 || true
     exit 75
   fi
+  record_test_holder "$@"
   # Keep this process as a lock holder: the command may reuse descriptor 7.
   rc=0
   "$@" || rc=$?
+  rm -f -- "$state/test.holder" 2>/dev/null || true
   exit "$rc"
 fi
 # Serialize start/stop transitions; the run lock remains held during Claude.
@@ -415,17 +458,6 @@ block_pushes() {
     unset APPDEV_LOCAL_GH_TOKEN
   fi
 }
-# A process left behind by a run keeps its inherited lock; name it.
-lock_holders() {
-  local fd pid seen=' '
-  for fd in /proc/[0-9]*/fd/*; do
-    [[ $fd -ef "$state/run.lock" ]] 2>/dev/null || continue
-    pid=${fd#/proc/}; pid=${pid%%/*}
-    [[ $pid == "$$" || $pid == "$BASHPID" || $seen == *" $pid "* || ! -r /proc/$pid/comm ]] && continue
-    seen+="$pid "
-    printf 'Lock held by process %s (%s)\n' "$pid" "$(< "/proc/$pid/comm")"
-  done
-}
 case "$mode" in
   status)
     run_rc=0
@@ -482,7 +514,7 @@ case "$mode" in
       fi
     fi
     printf '\n=== Local tests / worktrees ===\n'
-    if flock -n "$state/test.lock" true; then printf 'Local test admission lock: available\n'; else printf 'Local test admission lock: held or unavailable\n'; fi
+    if flock -n "$state/test.lock" true; then printf 'Local test admission lock: available\n'; else printf 'Local test admission lock: held or unavailable\n'; test_lock_holder; fi
     printf '\nLocal worktrees (not a worker count; first 12):\n' 
     git -C "$root" worktree list | sed -n '1,12p'
     if [[ ${2:-} == --github ]]; then
@@ -673,7 +705,7 @@ case "$mode" in
       printf -- '- Drain marker: %s. Check whether it exists before every new claim or dispatch, at worker/CI completion and during bounded waits. If it exists: claim no new issues, run `%s ack`, finish or safely checkpoint every admitted task, collect all worker results, report blocked work, record pending remote CI instead of waiting, spawn no new workers, and in publish mode verify eligible merges and main.\n' "$APPDEV_DRAIN_FILE" "$APPDEV_LAUNCHER"
       printf -- '- Before any new claim, read %s and reconcile existing dirty, locked or detached worktrees and previous runs; do not overwrite or duplicate work.\n' "$run/before.json"
       printf -- '- Guard: foreground subagents and shell calls only. Every local test runs as `%s test -- COMMAND` from its worktree, or as `cd WORKTREE_PATH && %s test -- COMMAND`, as the whole Bash call with no pipes, redirections or other commands; one test process is admitted at a time. A call may wait several minutes for that lock, and full suites can be long: set the Bash tool timeout for test commands to cover both (up to 60 minutes). Exit 75 with the lock message means the tests did not run.\n' "$APPDEV_LAUNCHER" "$APPDEV_LAUNCHER"
-      printf -- '- Model routing: every Agent/Task call passes an explicit model and a description starting `routine:` (haiku), `review:` (sonnet), `complex:` (sonnet) or `escalation:` (sonnet), then the specific task or reason. Choose haiku first: lookups, inventories, checking a known list against the code, running and summarizing checks, docs and commit chores are `routine:`. Check observed models with `%s agents`; report missing observations as unknown, and a mismatch or unavailable model as a blocker for affected new dispatches instead of repeated fallback.\n' "$APPDEV_LAUNCHER"
+      printf -- '- Model routing: every Agent/Task call passes an explicit model and a description starting `routine:` (haiku), `review:` (sonnet), `complex:` (sonnet) or `escalation:` (sonnet), then the specific task or reason. Choose haiku first: lookups, inventories, checking a known list against the code, running and summarizing checks, wording or link fixes in docs and commit chores are `routine:`; documents asserting project status, capabilities, security or approvals are `complex:`. Check observed models with `%s agents`; report missing observations as unknown, and a mismatch or unavailable model as a blocker for affected new dispatches instead of repeated fallback.\n' "$APPDEV_LAUNCHER"
       if [[ $publication == publish ]] || (( unattended )); then
         printf -- '- Baseline first: before implementing or dispatching, run the required local gates on current main. If main already fails one, fix it first as a separate minimal change when the run scope allows; otherwise record the dependent items as blocked without spending work on them.\n'
       fi

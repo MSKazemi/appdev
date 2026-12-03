@@ -868,6 +868,9 @@ def finalize(run, root, rc, monitor_rc):
         reasons.append("interrupted task events observed; reconcile tests/workers")
     if progress.get("result") != "success":
         reasons.append("missing or non-successful CLI result event")
+    if progress.get("api_error"):
+        reasons.append("session ended on an API error (network or provider); any earlier checkpoint may be stale: "
+                       "inspect appdev recover, confirm old writers are gone, then use start --recover")
     if (run / "drain.request").exists():
         if not (run / "drain.ack").is_file() or cp.get("reason") != "drained" or cp.get("time", 0) < (run / "drain.request").stat().st_mtime:
             reasons.append("drain not acknowledged/checkpointed")
