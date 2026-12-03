@@ -20,6 +20,12 @@ SNAPSHOT_INTERVAL = 1.0
 URGENT_SUBTYPES = {"task_started", "task_updated", "task_notification", "init"}
 
 
+# Network and provider failures that say nothing about the task itself.
+TRANSIENT_API_ERROR = re.compile(r"EAI_AGAIN|ECONN(?:RESET|REFUSED|ABORTED)|ETIMEDOUT|ENETUNREACH|EHOSTUNREACH|ENOTFOUND|"
+                                 r"(?:Connection|Request) (?:error|timed out)|fetch failed|socket hang up|[Oo]verloaded|"
+                                 r"[Cc]an't reach|API Error: (?:5\d\d)\b")
+
+
 def clean(value, limit=240):
     if not isinstance(value, str):
         return ""
@@ -377,6 +383,7 @@ class Observer:
             report = event.get("result")
             failed = event.get("is_error") is True
             d["api_error"] = failed and isinstance(report, str) and report.lstrip().startswith("API Error")
+            d["api_transient"] = d["api_error"] and bool(TRANSIENT_API_ERROR.search(report))
             message = clean(report, 1200)
             kept_earlier = False
             if not message and self.last_brain_raw:

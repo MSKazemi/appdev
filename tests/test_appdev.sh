@@ -745,6 +745,8 @@ grep -q 'no local branch named missing' "$work/bad.log"
 state="$ship_target/.git/appdev"
 ship_run=$(wait_ready)
 grep -Fq -- '/goal Completion condition (publish publication mode): every listed branch (prepared) is merged with main verified' "$ship_run/drain.request.args"
+grep -Fq -- 'start no new backlog branches' "$ship_run/drain.request.args"
+if grep -Fq -- '- Earlier verified run:' "$ship_run/brain-prompt.md"; then exit 1; fi  # no earlier run
 grep -Fq -- '- Ship run: publish work that is already prepared' "$ship_run/brain-prompt.md"
 grep -Fq -- 'Ship scope: only the local branches prepared' "$ship_run/brain-prompt.md"
 [[ -s "$ship_run/runtime/bin/appdev_clean.py" ]]

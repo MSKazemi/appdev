@@ -324,8 +324,20 @@ class MonitorSnapshotTests(unittest.TestCase):
                 saved = (run / "final-report.md").read_text()
                 self.assertTrue(saved.startswith(expected_start), saved)
                 self.assertIn(error, saved)
-                self.assertTrue(json.loads((run / "progress.json").read_text())["api_error"])
+                progress = json.loads((run / "progress.json").read_text())
+                self.assertTrue(progress["api_error"] and progress["api_transient"])
                 self.assertIn(error, (run / "activity.log").read_text())
+
+    def test_a_login_error_is_not_transient(self):
+        script = Path(__file__).resolve().parents[1] / "bin" / "appdev_monitor.py"
+        with tempfile.TemporaryDirectory() as temp:
+            run = Path(temp)
+            data = json.dumps({"type": "result", "subtype": "success", "is_error": True,
+                               "result": "API Error: 401 authentication_error"}) + "\n"
+            subprocess.run([sys.executable, "-B", str(script), "stream", str(run)],
+                           input=data.encode(), capture_output=True, timeout=20, check=True)
+            progress = json.loads((run / "progress.json").read_text())
+            self.assertEqual((progress["api_error"], progress["api_transient"]), (True, False))
 
     def test_unpaired_surrogate_does_not_end_the_monitor(self):
         script = Path(__file__).resolve().parents[1] / "bin" / "appdev_monitor.py"

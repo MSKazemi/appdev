@@ -959,16 +959,23 @@ def finalize(run, root, rc, monitor_rc):
         reasons.append("interrupted task events observed; reconcile tests/workers")
     if progress.get("result") != "success":
         reasons.append("missing or non-successful CLI result event")
+    end_reason = None
     if progress.get("api_error"):
-        reasons.append("session ended on an API error (network or provider); any earlier checkpoint may be stale: "
-                       "inspect appdev recover, confirm old writers are gone, then use start --recover")
+        end_reason = "transient API error" if progress.get("api_transient") else "API error"
+        reasons.append("session ended on an API error (" + ("transient network or provider failure, not a task failure"
+                       if progress.get("api_transient") else "not recognised as transient; read final-report.md") + ")")
+        if cp.get("reason"):
+            reasons.append(f"the last checkpoint recorded '{cp['reason']}', but the session went on to fail: "
+                           "treat that checkpoint as stale")
+        reasons.append("next: inspect appdev recover, confirm old writers are gone, then use start --recover")
     if (run / "drain.request").exists():
         if not (run / "drain.ack").is_file() or cp.get("reason") != "drained" or cp.get("time", 0) < (run / "drain.request").stat().st_mtime:
             reasons.append("drain not acknowledged/checkpointed")
     elif cp.get("reason") not in {"finished", "blocked"}:
         reasons.append("missing terminal reason")
     outcome = "RECOVERY_REQUIRED" if reasons else "CHECKPOINT_RECORDED"
-    save(run / "outcome.json", {"outcome": outcome, "reasons": reasons, "checkpoint_reason": cp.get("reason"), "time": time.time()})
+    save(run / "outcome.json", {"outcome": outcome, "reasons": reasons, "checkpoint_reason": cp.get("reason"),
+                                 "end_reason": end_reason, "time": time.time()})
     print(outcome + (": " + "; ".join(reasons) if reasons else " (local evidence only; not verified merges)"))
     return 3 if reasons else 0
 

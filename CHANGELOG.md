@@ -12,6 +12,8 @@ Notable changes to AppDev. The project is an experimental alpha; versions follow
 - `appdev clean [--yes] [--remote] [--worktrees]` previews or deletes branches whose content the default branch already holds, recording every deleted tip; `--clean[=remote]` runs it after a verified publish run that finished.
 
 ### Changed
+- A run no longer starts new backlog branches after its first complete final report, and may rely on a verified earlier run's records for unchanged issues. Required gates on the final head stay.
+- A run ending on an API error says whether it looks transient, that its last checkpoint is stale and how to recover.
 - The exit-75 test-lock message and `status` name the lock holder.
 - Documents that assert project status, capabilities, security or approvals are routed to Sonnet as `complex:` work.
 

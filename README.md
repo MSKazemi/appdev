@@ -117,6 +117,12 @@ appdev retro [--runs N]      # friction in the latest runs (default 10)
 
 Both are read-only. `branches` compares with `origin/main` as last fetched, trial-merges without writing to the repository and shows what the latest checkpoint claimed. `retro` counts refusals, permission denials, timeouts, lock waits and unreturned agent calls, and replays refused shell commands through the current guard. It prints no prompts, commands or file contents; keep its output private.
 
+### When a run is done
+
+An item a verified earlier run recorded as delivered or blocked counts as evidence while its issue is unchanged, and the report says which items rest on that. After the first complete final report the run only runs or fixes required gates on the final head; it starts no new backlog branches. The cost: a wrong earlier record survives until its issue changes.
+
+A run that ends on an API error stays `RECOVERY_REQUIRED`. `status` says whether the error looks transient, that the last checkpoint is stale, and how to recover.
+
 ### Shared test lock
 
 `appdev test --tail N -- COMMAND` prints only the last N lines (1-999), saves the whole output privately beside the run and exits with the command status.

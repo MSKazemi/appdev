@@ -780,7 +780,12 @@ case "$mode" in
       work='Ship the prepared local work'
       done_when="$subject is merged with main verified, or has an open pull request or branch blocked with recorded evidence (including pending CI or required human review), or a drain (operator stop or time limit) was acknowledged and all admitted work finished or checkpointed"
     fi
-    goal="/goal Completion condition ($publication publication mode): $done_when. The final report naming each issue, or each group of issues sharing one blocker, with its state is sufficient evidence; per-issue files and quotations are not required, and an action the session permissions deny is a blocker to report, not a reason to continue. $work under the appended master prompt and its \"This run\" section, using up to $slots isolated development slots, until this condition holds. Do not stop merely because one PR is opened or one worker finishes, and do not claim completion without evidence. The terminal report states the completion reason, exact commit and PR evidence, pending checks, blocked work and whether any worker is still active."
+    # Only a verified earlier run's records may stand in for rechecking.
+    earlier=''
+    if [[ -n "$previous" && -s "$previous/checkpoint.json" ]] && python3 -c 'import json,sys; sys.exit(json.load(open(sys.argv[1]))["outcome"] != "CHECKPOINT_RECORDED")' "$previous/outcome.json" 2>/dev/null; then
+      earlier=$previous/checkpoint.json
+    fi
+    goal="/goal Completion condition ($publication publication mode): $done_when. An item a verified earlier run recorded as delivered or blocked counts while its issue is unchanged since then; the report says which items rest on that. After the first complete final report, only run or fix the required gates on the final head and record it; start no new backlog branches. The final report naming each issue, or each group of issues sharing one blocker, with its state is sufficient evidence; per-issue files and quotations are not required, and an action the session permissions deny is a blocker to report, not a reason to continue. $work under the appended master prompt and its \"This run\" section, using up to $slots isolated development slots, until this condition holds. Do not stop merely because one PR is opened or one worker finishes, and do not claim completion without evidence. The terminal report states the completion reason, exact commit and PR evidence, pending checks, blocked work and whether any worker is still active."
     brief="$run/brain-prompt.md"
     {
       cat -- "$prompt"
@@ -796,6 +801,9 @@ case "$mode" in
       fi
       if [[ $publication == publish ]] || (( unattended )); then
         printf -- '- Baseline first: before implementing or dispatching, run the required local gates on current main. If main already fails one, fix it first as a separate minimal change when the run scope allows; otherwise record the dependent items as blocked without spending work on them.\n'
+      fi
+      if [[ -n $earlier ]]; then
+        printf -- '- Earlier verified run: %s holds its checkpoint. For an item it records as delivered or blocked whose issue is unchanged since that file was written, do not redo or recheck it: cite it as earlier evidence. Required gates on the final head still run.\n' "$earlier"
       fi
       if [[ -n $issues ]]; then
         printf -- '- Issue scope: work only #%s. Read other issues and PRs only as far as needed to find dependencies and duplicate work; do not claim, implement or classify them. A dependency outside the scope is a blocker to report.\n' "${issues//,/, #}"
