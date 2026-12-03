@@ -116,8 +116,10 @@ class EvidenceTests(unittest.TestCase):
                         ["config", "-f", ".gitmodules", "submodule.leaf.ignore", "all"],
                         ["add", "-A"], ["-c", "user.name=T", "-c", "user.email=t@e.invalid", "commit", "-q", "-m", "nest"]):
             subprocess.run(["git", "-C", sub, *command], check=True, capture_output=True)
-        self.git("add", "sub")
-        self.git("commit", "-q", "-m", "nested")
+        # Newer Git also skips an ignore=all submodule in add and commit.
+        override = ("-c", "submodule.sub.ignore=none")
+        self.git(*override, "add", "sub")
+        self.git(*override, "commit", "-q", "-m", "nested")
         self.write("sub/leaf/changed", "x")
         self.appdev("test", "--", "true")
         self.assertIn("not clean", self.appdev("evidence").stdout)
