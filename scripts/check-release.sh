@@ -50,6 +50,7 @@ PYTHONPYCACHEPREFIX="$tmp/pycache" python3 -m py_compile bin/*.py tests/*.py
 PYTHONDONTWRITEBYTECODE=1 bash tests/test_appdev.sh
 PYTHONDONTWRITEBYTECODE=1 python3 tests/test_appdev_guard.py
 PYTHONDONTWRITEBYTECODE=1 python3 tests/test_appdev_dashboard.py
+PYTHONDONTWRITEBYTECODE=1 python3 tests/test_appdev_clean.py
 PYTHONDONTWRITEBYTECODE=1 python3 tests/test_appdev_report.py
 bash -n install.sh
 PYTHONDONTWRITEBYTECODE=1 bash tests/test_install.sh
