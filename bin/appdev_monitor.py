@@ -90,6 +90,7 @@ def format_logs():
 
 
 REPORT_FILE = "final-report.md"
+EARLIER_HEADING = "## Earlier, longer report from this run"
 # A followed run ends when it is finalized, superseded, or its launcher is gone.
 FOLLOW_END = {"FINALIZED", "HISTORICAL", "NOT_RUNNING"}
 FOLLOW_POLL = 0.5
@@ -188,6 +189,8 @@ class Observer:
         self.last_brain_text = ""
         self.last_brain_raw = ""
         self.final_report = None
+        # The longest report seen before a completion check or a later result.
+        self.earlier_report = ""
         # Keep terminal evidence separate from the best-effort display registry.
         # Tool results can arrive before their request in replayed streams.
         self.invocation_ids = set()
@@ -233,6 +236,18 @@ class Observer:
         evidence["observed"] = len(self.invocation_ids)
         evidence["unresolved"] = len(self.pending_invocations)
         evidence["returned"] = evidence["observed"] - evidence["unresolved"]
+
+    def keep_earlier(self, text):
+        if len(text) > len(self.earlier_report):
+            self.earlier_report = text
+
+    def report_to_save(self, text):
+        """The newest report, followed by a longer earlier one so a short follow-up cannot erase it."""
+        earlier = self.earlier_report
+        self.keep_earlier(text)
+        if len(earlier) <= len(text) or earlier.strip() in text:
+            return text, False
+        return f"{text.rstrip()}\n\n---\n\n{EARLIER_HEADING}\n\n{earlier}", True
 
     def consume(self, event):
         self.invocation_event(event)
@@ -292,7 +307,14 @@ class Observer:
                     else:
                         lines.append((role, context + (f"{name}: {desc}" if desc else name)))
         elif kind == "user":
-            for block in blocks(obj(event.get("message")).get("content")):
+            content = obj(event.get("message")).get("content")
+            if event.get("isSynthetic") is True and not event.get("parent_tool_use_id"):
+                text = content if isinstance(content, str) else "".join(
+                    str(obj(block).get("text") or "") for block in blocks(content))
+                if text.startswith("Stop hook feedback:"):
+                    # The Brain's answer to this may be only a short remark.
+                    self.keep_earlier(self.last_brain_raw)
+            for block in blocks(content):
                 if obj(block).get("type") == "tool_result" and obj(block).get("is_error") is True:
                     d["tool_errors"] += 1
                     parent = event.get("parent_tool_use_id")
@@ -348,18 +370,21 @@ class Observer:
             lines.append(("RESULT", d["result"] + "; not merge verification"))
             report = event.get("result")
             message = clean(report, 1200)
+            kept_earlier = False
             if not message and self.last_brain_raw:
                 # Some sessions end with an empty result; keep the Brain's last message.
-                self.final_report = self.last_brain_raw
+                self.final_report, kept_earlier = self.report_to_save(self.last_brain_raw)
                 lines.append(("RESULT", f"No report text in the result event; saved the Brain's last message to {REPORT_FILE}"))
             if message:
-                self.final_report = report
+                self.final_report, kept_earlier = self.report_to_save(report)
                 shown = self.last_brain_text
                 if shown and message[:200] == shown[:200]:
                     lines.append(("RESULT", f"Final report is the Brain message above; full text: {REPORT_FILE}"))
                 else:
                     longer = len(clean(report, 1_000_000)) > len(message)
                     lines.append(("RESULT", message + (f" ... (truncated; full text: {REPORT_FILE})" if longer else "")))
+            if kept_earlier:
+                lines.append(("RESULT", f"A longer earlier report is kept at the end of {REPORT_FILE}"))
         return lines
 
 

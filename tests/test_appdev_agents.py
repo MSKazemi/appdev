@@ -280,6 +280,31 @@ class MonitorSnapshotTests(unittest.TestCase):
                                          capture_output=True, text=True, timeout=20)
                 self.assertIn("Final report: " + str(saved), summary.stdout)
 
+    def test_short_follow_up_keeps_the_earlier_report(self):
+        script = Path(__file__).resolve().parents[1] / "bin" / "appdev_monitor.py"
+        report = "## Terminal report\n\n- issue #1: done\n- issue #2: blocked\n"
+        follow_up = "Nothing has changed."
+        brain = lambda text: assistant(None, "claude-sonnet-5-5", {"type": "text", "text": text})
+        feedback = {"type": "user", "isSynthetic": True, "parent_tool_use_id": None,
+                    "message": {"content": [{"type": "text", "text": "Stop hook feedback:\nmet"}]}}
+        result = lambda text: {"type": "result", "subtype": "success", "result": text}
+        streams = {
+            "completion check": [brain(report), feedback, brain(follow_up), result(follow_up)],
+            "empty result": [brain(report), feedback, brain(follow_up), result("")],
+            "second result": [brain(report), result(report), brain(follow_up), result(follow_up)],
+        }
+        for name, events in streams.items():
+            with self.subTest(name), tempfile.TemporaryDirectory() as temp:
+                run = Path(temp)
+                data = "".join(json.dumps(e) + "\n" for e in events).encode()
+                done = subprocess.run([sys.executable, "-B", str(script), "stream", str(run)],
+                                      input=data, capture_output=True, timeout=20)
+                self.assertEqual(done.returncode, 0, done.stderr)
+                saved = (run / "final-report.md").read_text()
+                self.assertTrue(saved.startswith(follow_up), saved)
+                self.assertEqual(saved.count("issue #2: blocked"), 1)
+                self.assertIn("longer earlier report is kept", (run / "activity.log").read_text())
+
     def test_repeated_terminal_task_report_is_shown_once(self):
         sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "bin"))
         from appdev_monitor import Observer
