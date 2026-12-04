@@ -7,6 +7,7 @@ from pathlib import Path
 import platform
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import time
@@ -24,13 +25,24 @@ def git(root, *args):
     return done.stdout
 
 
+def is_device(path):
+    try:
+        return stat.S_ISCHR(os.lstat(path).st_mode)
+    except OSError:
+        return False
+
+
 def snapshot(root):
     """HEAD, and whether the files git can vouch for match it exactly."""
     status = "git status --porcelain --untracked-files=all --ignore-submodules=none"
     def everywhere(command):  # in every nested submodule, whatever its parent ignores
         return git(root, "submodule", "foreach", "--quiet", "--recursive", command)
     marks = git(root, "ls-files", "-v") + everywhere("git ls-files -v")
-    clean = (not (git(root, *status.split()[1:]) + everywhere(status)).strip()
+    # Inside Claude Code's native sandbox, absent protected dotfiles show up as
+    # untracked character devices (/dev/null mounts). Git cannot track a device.
+    entries = [x for x in git(root, *status.split()[1:], "-z").split("\0") if x]
+    own = [x for x in entries if not (x.startswith("?? ") and is_device(Path(root) / x[3:]))]
+    clean = (not own and not everywhere(status).strip()
              and not any(x[:1] == "S" or x[:1].islower() for x in marks.split("\n")))
     return {"head": git(root, "rev-parse", "HEAD").strip(), "clean": clean}
 

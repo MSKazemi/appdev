@@ -75,7 +75,8 @@ cat > "$work/fake/gh" <<'FAKE'
 #!/usr/bin/env bash
 set -euo pipefail
 case "$1 $2" in
-  'auth status') [[ ${FAKE_GH_AUTH_FAIL:-0} == 0 ]] ;;
+  'auth status') [[ ${FAKE_GH_AUTH_FAIL:-0} == 0 ]] || exit 1
+    [[ " $* " != *' --json '* ]] || printf '%s\n' "${FAKE_GH_TOKEN_SOURCE:-GH_TOKEN}" ;;
   'repo view') [[ ${FAKE_REPO_FAIL:-0} == 0 ]] || exit 1
     printf '%s\t%s\t%s\n' "${FAKE_REPO:-example/test-app}" "${FAKE_BRANCH:-main}" "${FAKE_PERMISSION:-WRITE}" ;;
   'issue list')
@@ -143,6 +144,16 @@ wait_ready() {
 expect_fail() { if "$@" >/dev/null 2>&1; then printf 'expected failure: %s\n' "$*" >&2; exit 1; fi; }
 [[ $(bash "$appdev" check) == PREFLIGHT_OK:* ]]
 [[ ! -e "$state" ]] # check must not create a run or lock directory
+# A checkout without a commit identity is reported; one with it is not.
+GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 bash "$appdev" check 2>&1 >/dev/null | grep -Fq 'no Git commit identity'
+git config user.email test@example.invalid
+GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 bash "$appdev" check 2>&1 >/dev/null | grep -Fq 'no Git commit identity'
+git config user.name Test
+if GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 bash "$appdev" check 2>&1 >/dev/null | grep -Fq 'no Git commit identity'; then
+  echo 'identity warning shown although the checkout has one' >&2; exit 1
+fi
+git config --unset user.email
+git config --unset user.name
 # Issue snapshots do not depend on a run or initialize any AppDev state.
 issue_snapshot=$(TZ=UTC bash "$appdev" issues)
 [[ $issue_snapshot == *'APPDEV ISSUES | example/test-app'*'Open issues: 1'*'Closed as completed: 2'*'Closed not planned / duplicate: 1'*'Closed with unknown reason: 1'*'local time): 1'*'#10'*'#9 '* ]]
@@ -798,6 +809,10 @@ for executable in bwrap socat; do
   printf '%s\n' '#!/usr/bin/env bash' 'exit 0' > "$work/fake/$executable"
   chmod +x "$work/fake/$executable"
 done
+# A keyring-only gh token cannot be read by sandboxed commands: refuse early.
+(cd "$pilot_target"; FAKE_GH_TOKEN_SOURCE=keyring expect_fail bash "$appdev" start 1 --native-sandbox)
+(cd "$pilot_target"; FAKE_GH_TOKEN_SOURCE=keyring bash "$appdev" start 1 --native-sandbox 2>&1 || true) | grep -Fq 'export a scoped GH_TOKEN'
+[[ ! -e "$pilot_target/.git/appdev/current" ]]
 (cd "$pilot_target"; bash "$appdev" start 1 --review-specialist=pr-test-analyzer --native-sandbox --native-metrics) > "$work/native-pilot.log" 2>&1 & pid=$!
 state="$pilot_target/.git/appdev"
 pilot_run=$(wait_ready)
@@ -815,6 +830,7 @@ assert settings["env"]["OTEL_LOGS_EXPORTER"] == "none"
 assert "enabledPlugins" not in settings
 PY
 grep -Fq 'pr-review-toolkit:pr-test-analyzer' "$pilot_run/brain-prompt.md"
+grep -Fq 'A language server (LSP) is rooted at the shared checkout' "$pilot_run/drain.request.args"
 [[ $(bash "$appdev" --repo "$pilot_target" status) == *'Native pilot requests (not verified): review=pr-test-analyzer; sandbox=on; metrics=on'* ]]
 (cd "$pilot_target"; bash "$appdev" stop) >/dev/null
 wait "$pid"; pid=''

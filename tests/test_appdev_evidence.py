@@ -1,14 +1,19 @@
 #!/usr/bin/env python3
 """Test evidence recorded through the real test wrapper in a throwaway repository."""
+import importlib.util
 import os
 from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+from unittest import mock
 
 os.environ["GIT_CONFIG_GLOBAL"] = os.devnull
 os.environ["GIT_CONFIG_NOSYSTEM"] = "1"
 APPDEV = Path(__file__).resolve().parents[1] / "bin/appdev"
+SPEC = importlib.util.spec_from_file_location("evidence", APPDEV.parent / "appdev_evidence.py")
+E = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(E)
 
 
 class EvidenceTests(unittest.TestCase):
@@ -47,6 +52,18 @@ class EvidenceTests(unittest.TestCase):
         self.write("flag", "")
         self.assertEqual(self.appdev(*command).returncode, 1)
         self.assertIn("exit 1 after", self.appdev("evidence").stdout)  # not the earlier pass
+
+    def test_sandbox_placeholders_leave_the_tree_clean(self):
+        # The native sandbox shows absent dotfiles as /dev/null devices.
+        self.write(".bashrc", "")
+        devices = {str(self.root / ".bashrc")}
+        with mock.patch.object(E, "is_device", lambda path: str(path) in devices):
+            self.assertTrue(E.snapshot(self.root)["clean"])
+            self.write("real.py", "x = 1\n")
+            self.assertFalse(E.snapshot(self.root)["clean"])
+        (self.root / "real.py").unlink()
+        self.assertFalse(E.snapshot(self.root)["clean"])  # a regular file is real
+        self.assertTrue(E.is_device("/dev/null"))
 
     def test_dirty_changed_and_new_commits_never_match(self):
         self.assertEqual(self.appdev("test", "--", "sh", "-c", "echo x > made-by-test").returncode, 0)

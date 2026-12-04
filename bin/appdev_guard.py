@@ -8,6 +8,7 @@ import os
 import re
 from pathlib import Path
 import shlex
+import stat
 import subprocess
 import sys
 import time
@@ -144,6 +145,36 @@ def git(root, *args):
                                    stderr=subprocess.DEVNULL, timeout=30)
 
 
+def is_device(path):
+    try:
+        return stat.S_ISCHR(os.lstat(path).st_mode)
+    except OSError:
+        return False
+
+
+def sandbox_placeholder(worktree, entry):
+    """An untracked entry that is only the native sandbox's /dev/null mount.
+
+    Inside Claude Code's Linux sandbox, protected dotfiles that do not exist
+    (.bashrc, .gitconfig, .mcp.json, .claude/settings.json, ...) appear as
+    character devices. Git can never track a device, and outside the sandbox
+    the paths are absent, so a checkpoint taken from sandboxed Bash would
+    otherwise never match the launcher's own inventory.
+    """
+    if not entry.startswith("?? "):
+        return False
+    path = os.path.join(worktree, entry[3:])
+    if not entry.endswith("/"):
+        return is_device(path)
+    try:  # A wholly untracked directory: placeholders only, nothing real.
+        inner = git(worktree, "--literal-pathspecs", "status", "--porcelain=v1", "-z", "--untracked-files=all",
+                    "--", entry[3:]).split(b"\0")
+    except (OSError, subprocess.SubprocessError):
+        return False
+    names = [os.fsdecode(x)[3:] for x in inner if x.startswith(b"?? ")]
+    return bool(names) and len(names) == len([x for x in inner if x]) and all(is_device(os.path.join(worktree, n)) for n in names)
+
+
 def inventory(root):
     """Record refs and dirty paths, not file contents; never modify a checkout."""
     result = []
@@ -159,7 +190,8 @@ def inventory(root):
                "branch": fields.get("branch", "detached"), "locked": "locked" in fields,
                "prunable": "prunable" in fields}
         try:
-            row["changes"] = [os.fsdecode(x) for x in git(row["path"], "status", "--porcelain=v1", "-z", "--untracked-files=normal").split(b"\0") if x]
+            row["changes"] = [x for x in (os.fsdecode(x) for x in git(row["path"], "status", "--porcelain=v1", "-z", "--untracked-files=normal").split(b"\0") if x)
+                              if not sandbox_placeholder(row["path"], x)]
         except (OSError, subprocess.SubprocessError):
             row["error"] = "worktree status unavailable"
         result.append(row)
@@ -344,13 +376,16 @@ def configure(run, launcher, root, publication, review_specialist="", native_san
         # "//path" is an absolute filesystem path in permission rules.
         settings["permissions"] = {"allow": [f"{tool}(/{scratch}/**)" for tool in ("Read", "Write", "Edit")]}
     if native_sandbox:
-        # Request the upstream Bash sandbox without granting extra filesystem
-        # access or auto-approving commands. Managed policy still takes priority.
+        # Request the upstream Bash sandbox without auto-approving commands.
+        # The only write path added is this run's own scratch directory, which
+        # lies outside the checkout. Managed policy still takes priority.
         settings["sandbox"] = {
             "enabled": True, "failIfUnavailable": True,
             "allowUnsandboxedCommands": False, "autoAllowBashIfSandboxed": False,
             "network": {"allowedDomains": ["github.com", "api.github.com"]},
         }
+        if scratch:
+            settings["sandbox"]["filesystem"] = {"allowWrite": [scratch]}
     if native_metrics:
         # Native exporter, not a custom collector or a billing/quota API.
         settings["env"].update(NATIVE_METRICS_ENV)
@@ -737,6 +772,17 @@ def detached_command(tokens):
 CD_PREFIX = re.compile(r"[ \t]*cd[ \t]+[A-Za-z0-9_./~+:@%,=-]+[ \t]*&&[ \t]*")
 
 
+DRAIN_CONTROLS = {"ack", "checkpoint", "stop", "drain"}
+LAUNCHER_VARIABLES = {"$APPDEV_LAUNCHER", "${APPDEV_LAUNCHER}", '"$APPDEV_LAUNCHER"', '"${APPDEV_LAUNCHER}"'}
+
+
+def drain_control(tokens, launcher):
+    """Any launcher word followed by a drain control, wherever it appears."""
+    n = names(tokens)
+    return any((tokens[i] == str(launcher) or n[i] == "appdev" or tokens[i] in LAUNCHER_VARIABLES)
+               and tokens[i + 1] in DRAIN_CONTROLS for i in range(len(tokens) - 1))
+
+
 def wrapper_payload(tokens, launcher):
     """The command of `LAUNCHER test [--tail N] -- COMMAND...`, else None."""
     if tokens[:2] != [str(launcher), "test"]:
@@ -791,6 +837,11 @@ def pretool(data, run, launcher):
     # The supported wrapper invocation is deliberately a single argv command,
     # optionally preceded by `cd PLAIN_PATH &&` to enter the intended worktree.
     # Comments, continuations and data heredocs are resolved as the shell would.
+    # Claude Code names the subagent in its hook events; the Brain has none.
+    # Seen live: a worker acknowledged a drain before the Brain had seen it.
+    # Checked before the test-wrapper exemption, in every nested segment.
+    if data.get("agent_id") and any(drain_control(part, launcher) for part in parts):
+        return deny("Only the Brain acknowledges a drain or records checkpoints; finish your task and report to the Brain")
     plain = shell_text(command)
     entry = CD_PREFIX.match(plain)
     wrapper = plain[entry.end():] if entry else plain

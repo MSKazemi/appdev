@@ -219,6 +219,12 @@ class GuardTests(unittest.TestCase):
             "autoAllowBashIfSandboxed": False,
             "network": {"allowedDomains": ["github.com", "api.github.com"]},
         })
+        # Sandboxed Bash may write the run's scratch directory and nothing else extra.
+        G.configure(self.run_dir, LAUNCHER, self.root, "local", native_sandbox=True, scratch="/tmp/appdev-scratch.ab12")
+        self.assertEqual(G.load(self.run_dir / "settings.json")["sandbox"]["filesystem"],
+                         {"allowWrite": ["/tmp/appdev-scratch.ab12"]})
+        G.configure(self.run_dir, LAUNCHER, self.root, "local", "pr-test-analyzer", True, True)
+        settings = G.load(self.run_dir / "settings.json")
         self.assertNotIn("enabledPlugins", settings)
         self.assertEqual(settings["env"]["OTEL_METRICS_EXPORTER"], "otlp")
         self.assertEqual(settings["env"]["OTEL_EXPORTER_OTLP_METRICS_ENDPOINT"],
@@ -304,6 +310,44 @@ class GuardTests(unittest.TestCase):
         self.assertEqual(env["BASH_MAX_TIMEOUT_MS"], "3600000")
         reason = self.tool("Bash", command="gh api graphql -f query=x")
         self.assertIn("gh issue view", json.dumps(reason))
+
+    def test_only_the_brain_runs_drain_controls(self):
+        for word in ("ack", "checkpoint drained note", "stop"):
+            command = f"{LAUNCHER} {word}"
+            self.assertFalse(self.denied("Bash", command=command))
+            self.assertTrue(self.hook("PreToolUse", tool_name="Bash", agent_id="a1", agent_type="general-purpose",
+                                      tool_input={"command": command})["hookSpecificOutput"]["permissionDecision"] == "deny")
+        for command in ("cd /tmp && appdev ack", f"{LAUNCHER} test -- {LAUNCHER} ack",
+                        f"{LAUNCHER} test -- {LAUNCHER} checkpoint drained x", f"bash {LAUNCHER} ack",
+                        f"timeout 30 {LAUNCHER} ack", f"env A=1 {LAUNCHER} stop", "$APPDEV_LAUNCHER ack",
+                        '"${APPDEV_LAUNCHER}" checkpoint finished x', f'bash -c "{LAUNCHER} ack"'):
+            self.assertEqual(self.hook("PreToolUse", tool_name="Bash", agent_id="a1", tool_input={"command": command})
+                             .get("hookSpecificOutput", {}).get("permissionDecision"), "deny", command)
+        # Ordinary worker commands and admitted tests are unaffected.
+        self.assertEqual(self.hook("PreToolUse", tool_name="Bash", agent_id="a1", tool_input={"command": "git status --short"}), {})
+        self.assertEqual(self.hook("PreToolUse", tool_name="Bash", agent_id="a1",
+                                   tool_input={"command": f"{LAUNCHER} test -- python3 -m unittest"}), {})
+
+    def test_sandbox_placeholders_are_not_worktree_changes(self):
+        # Inside Claude Code's sandbox, absent protected dotfiles appear as
+        # /dev/null character devices; tests cannot mknod, so stand them in.
+        for name in (".bashrc", ".claude/settings.json", ".claude/agents", "mixed/.mcp.json"):
+            (self.linked / name).parent.mkdir(parents=True, exist_ok=True)
+            (self.linked / name).write_text("")
+        (self.linked / "mixed/real.py").write_text("x = 1\n")
+        (self.linked / "real.py").write_text("x = 1\n")
+        # A directory name is never read as pathspec magic: ":(top).claude/"
+        # would otherwise match the placeholder-only .claude/ and be dropped.
+        (self.linked / ":(top).claude").mkdir()
+        (self.linked / ":(top).claude/payload.py").write_text("x = 1\n")
+        devices = {str(self.linked / n) for n in (".bashrc", ".claude/settings.json", ".claude/agents", "mixed/.mcp.json")}
+        with mock.patch.object(G, "is_device", lambda path: str(path) in devices):
+            changes = next(x for x in G.inventory(self.root) if x["path"] == str(self.linked))["changes"]
+        self.assertEqual(sorted(changes), ["?? :(top).claude/", "?? mixed/", "?? real.py"])
+        self.assertFalse(G.sandbox_placeholder(str(self.linked), " M real.py"))
+        self.assertFalse(G.is_device(self.linked / "real.py"))
+        self.assertTrue(G.is_device("/dev/null"))
+        self.assertFalse(G.is_device(self.linked / "missing"))
 
     def test_drain_gate(self):
         self.hook("SessionStart")
