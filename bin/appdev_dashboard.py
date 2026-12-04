@@ -128,6 +128,11 @@ def mentions(text, number):
     return bool(re.search(rf"(?<![0-9A-Za-z.]){number}(?![0-9A-Za-z.])", text))
 
 
+def title_issues(title):
+    """Issue references in a pull request title; "PR #N" names another pull request."""
+    return {int(x) for x in re.findall(r"(?<![Pp][Rr] )(?<![Pp]ull request )#([0-9]{1,6})(?![0-9])", title or "")}
+
+
 def parse(text, kind):
     try:
         value = json.loads(text) if text is not None else None
@@ -161,7 +166,7 @@ def github(root, numbers):
         linked = None
         if pulls is not None:
             linked = [p for p in pulls if mentions(p.get("headRefName"), number)
-                      or re.search(rf"#{number}(?![0-9])", p.get("title") or "")]
+                      or number in title_issues(p.get("title"))]
             for pull in linked:
                 if pull.get("state") in {"OPEN", "MERGED"}:
                     detail = parse(command(root, "gh", "pr", "view", str(pull.get("number")), "--json",
@@ -273,7 +278,7 @@ def ongoing(numbers, live, pending, repo):
             reasons.append("unmerged branch " + ", ".join(named))
         for pull in repo["pulls"] or []:
             if (mentions(pull.get("headRefName"), number)
-                    or re.search(rf"#{number}(?![0-9])", pull.get("title") or "")):
+                    or number in title_issues(pull.get("title"))):
                 reasons.append(f"open PR #{pull.get('number')}")
         if reasons:
             rows.append(dict(issue, why="; ".join(reasons)))
@@ -629,7 +634,7 @@ def board(numbers, live, people, rows, repo, closed):
                     working.setdefault(n, clean_text(text))
     linked = {}
     for pull in pulls:
-        for n in set(numbers_in(pull.get("headRefName"))) | {int(x) for x in re.findall(r"#([0-9]{1,6})(?![0-9])", pull.get("title") or "")}:
+        for n in set(numbers_in(pull.get("headRefName"))) | title_issues(pull.get("title")):
             linked.setdefault(n, pull)
     prepared = {}
     for r in rows or []:
