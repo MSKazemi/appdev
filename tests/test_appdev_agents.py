@@ -345,6 +345,24 @@ class MonitorSnapshotTests(unittest.TestCase):
             progress = json.loads((run / "progress.json").read_text())
             self.assertEqual((progress["api_error"], progress["api_transient"]), (True, False))
 
+    def test_usage_limit_and_status_only_api_endings(self):
+        script = Path(__file__).resolve().parents[1] / "bin" / "appdev_monitor.py"
+        limit = {"type": "result", "subtype": "success", "is_error": True, "terminal_reason": "api_error",
+                 "api_error_status": 429, "result": "You've hit your weekly limit \u00b7 resets 5am (Europe/Rome)"}
+        cases = ((limit, (True, True, False)),
+                 (dict(limit, result="API Error: 429 rate_limit_error"), (True, False, False)),
+                 ({"type": "result", "subtype": "success", "is_error": True, "terminal_reason": "api_error",
+                   "result": "Request timed out"}, (True, False, True)),
+                 ({"type": "result", "subtype": "success", "is_error": True, "result": "hit your limit of patience"},
+                  (False, False, False)))
+        for event, expected in cases:
+            with self.subTest(event=event["result"]), tempfile.TemporaryDirectory() as temp:
+                run = Path(temp)
+                subprocess.run([sys.executable, "-B", str(script), "stream", str(run)],
+                               input=(json.dumps(event) + "\n").encode(), capture_output=True, timeout=20, check=True)
+                progress = json.loads((run / "progress.json").read_text())
+                self.assertEqual((progress["api_error"], progress["usage_limit"], progress["api_transient"]), expected)
+
     def test_unpaired_surrogate_does_not_end_the_monitor(self):
         script = Path(__file__).resolve().parents[1] / "bin" / "appdev_monitor.py"
         with tempfile.TemporaryDirectory() as temp:

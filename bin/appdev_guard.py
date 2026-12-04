@@ -377,7 +377,10 @@ def overview(run, root, life, now=None):
         steps = ["read the final report (below)", again + "   (when you want the next run)"]
     elif result or not live:
         state = "NEEDS YOU: the run did not end cleanly"
-        if outcome.get("end_reason") == "transient API error":
+        if outcome.get("end_reason") == "usage limit":
+            why = ("Claude's usage limit was reached, so the run stopped mid-work. This is not a problem with your code. "
+                   "Recover after the limit resets; the final report has the reset time.")
+        elif outcome.get("end_reason") == "transient API error":
             why = "The connection to Claude failed. This is usually temporary and not a problem with your code."
         elif outcome.get("end_reason") == "API error":
             why = "Claude stopped with an API error; the final report has the message."
@@ -1185,10 +1188,15 @@ def finalize(run, root, rc, monitor_rc):
     if progress.get("result") != "success":
         reasons.append("missing or non-successful CLI result event")
     end_reason = None
-    if progress.get("api_error"):
+    if progress.get("usage_limit"):
+        end_reason = "usage limit"
+        reasons.append("session stopped at the Claude usage limit, not a task failure: "
+                       + printable_text(progress.get("api_error_text"), 160).replace("\n", " "))
+    elif progress.get("api_error"):
         end_reason = "transient API error" if progress.get("api_transient") else "API error"
         reasons.append("session ended on an API error (" + ("transient network or provider failure, not a task failure"
                        if progress.get("api_transient") else "not recognised as transient; read final-report.md") + ")")
+    if progress.get("api_error"):
         if cp.get("reason"):
             reasons.append(f"the last checkpoint recorded '{cp['reason']}', but the session went on to fail: "
                            "treat that checkpoint as stale")

@@ -430,6 +430,16 @@ class GuardTests(unittest.TestCase):
         self.hook("Stop", background_tasks=[])
         G.save(self.run_dir / "progress.json", {"tasks": {}, "interrupted": True, "unparsed": 0, "result": "success"})
         self.assertEqual(G.finalize(self.run_dir, self.root, 0, 0), 3)
+        # Seen live: the usage limit ended a publish run mid-work.
+        G.save(self.run_dir / "progress.json", {"tasks": {}, "interrupted": False, "unparsed": 0, "result": "success",
+                                                "api_error": True, "usage_limit": True,
+                                                "api_error_text": "You've hit your weekly limit \u00b7 resets 5am (Europe/Rome)"})
+        self.assertEqual(G.finalize(self.run_dir, self.root, 0, 0), 3)
+        outcome = G.load(self.run_dir / "outcome.json")
+        self.assertEqual(outcome["end_reason"], "usage limit")
+        self.assertTrue(any("usage limit" in r and "resets 5am" in r for r in outcome["reasons"]), outcome["reasons"])
+        self.assertTrue(any(r.startswith("next: ") for r in outcome["reasons"]))
+        self.assertIn("usage limit was reached", G.overview(self.run_dir, self.root, "NOT_RUNNING"))
 
     def test_background_and_wrapped_ci_admission(self):
         prefix = shlex.quote(str(LAUNCHER)) + " test -- "

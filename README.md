@@ -129,7 +129,7 @@ Both are read-only. `branches` compares with `origin/main` as last fetched, tria
 
 An item the previous verified run of the same publication mode recorded as delivered or blocked counts as evidence while its issue is unchanged (never for `ship`), and the report says which items rest on that. After the first complete final report the run only runs or fixes required gates on the final head; it starts no new backlog branches. The cost: a wrong earlier record survives until its issue changes.
 
-A run that ends on an API error stays `RECOVERY_REQUIRED`. `status` says whether the error looks transient, that the last checkpoint is stale, and how to recover.
+A run that ends on an API error stays `RECOVERY_REQUIRED`. `status` says whether the error looks transient, that the last checkpoint is stale, and how to recover. When the Claude usage limit stops a run, the outcome says so and gives Claude's reset message; recover after the limit resets.
 
 ### Shared test lock
 
