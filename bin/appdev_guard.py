@@ -779,13 +779,22 @@ LAUNCHER_VARIABLES = {"$APPDEV_LAUNCHER", "${APPDEV_LAUNCHER}", '"$APPDEV_LAUNCH
 def drain_control(tokens, launcher):
     """Any launcher word followed by a drain control, wherever it appears."""
     n = names(tokens)
-    return any((tokens[i] == str(launcher) or n[i] == "appdev" or tokens[i] in LAUNCHER_VARIABLES)
+    return any((is_launcher(tokens[i], launcher) or n[i] == "appdev" or tokens[i] in LAUNCHER_VARIABLES)
                and tokens[i + 1] in DRAIN_CONTROLS for i in range(len(tokens) - 1))
+
+
+def is_launcher(word, launcher):
+    """The run's launcher, by its path or an absolute path the kernel resolves to the same file."""
+    if word == str(launcher):
+        return True
+    # Seen live: a worker reached it as <worktree>/../../../../.git/appdev/...;
+    # realpath resolves symlinks before "..", as executing the path would.
+    return word.startswith("/") and os.path.realpath(word) == os.path.realpath(str(launcher))
 
 
 def wrapper_payload(tokens, launcher):
     """The command of `LAUNCHER test [--tail N] -- COMMAND...`, else None."""
-    if tokens[:2] != [str(launcher), "test"]:
+    if len(tokens) < 2 or tokens[1] != "test" or not is_launcher(tokens[0], launcher):
         return None
     rest = tokens[2:]
     if rest[:1] == ["--tail"] and len(rest) > 1 and re.fullmatch(r"[1-9][0-9]{0,2}", rest[1]):
@@ -869,7 +878,7 @@ def pretool(data, run, launcher):
             return deny("Use a CI status snapshot; before drain, a foreground timeout 60s gh ... watch is permitted. During drain record pending CI instead of waiting.")
         if detached_command(part) and not (session_listing(part) and not LITERAL_SEMICOLON.search(command)):
             return deny("Do not launch separate sessions or detached jobs")
-        if part[:2] == [str(launcher), "test"]:
+        if len(part) > 1 and part[1] == "test" and is_launcher(part[0], launcher):
             return deny("The test wrapper must be the whole command, optionally after one `cd PLAIN_PATH &&`: "
                         "no pipes, redirections, variables, other commands or file edits around it. "
                         "Use test --tail N -- COMMAND to shorten output. "
