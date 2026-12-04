@@ -135,6 +135,7 @@ class DashboardTests(unittest.TestCase):
                              {"activity_type": "pr_merge", "timestamp": stamp(3)}]}
         self.assertEqual([r["number"] for r in D.ongoing([], False, D.branches(self.root), repo)], [12])
         self.assertFalse(D.mentions("integration/appdev-2026-12-01", 12))
+        self.assertEqual(D.title_issues("docs: record how PR #327 counts (#388, #12)"), {388, 12})
         page = D.render(self.root, self.run_dir, "RUNNING", repo=repo, now=now.timestamp())
         for expected in ("Issues closed today (1)", "Issues opened today (1)", "Pushes today (1)",
                          "PR merges today (0)", "All open issues (3)", 'href="https://github.com/o/r/issues/3"'):
