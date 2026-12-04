@@ -5,6 +5,13 @@ Notable changes to AppDev. The project is an experimental alpha; versions follow
 ## [Unreleased]
 
 ### Fixed
+- Found in live acceptance of the native pilots (#6), Claude Code 2.1.336:
+  - Every `--native-sandbox` run ended `RECOVERY_REQUIRED`. The sandbox shows absent protected dotfiles (`.bashrc`, `.mcp.json`, `.claude/settings.json`, ...) as `/dev/null` character devices, so a checkpoint taken from sandboxed Bash never matched the launcher's own inventory, and test evidence never counted a tree as clean. Untracked character devices are now ignored; Git cannot track them.
+  - `start --native-sandbox` refuses a `gh` token kept in the system keyring: sandboxed commands cannot reach it and `gh` then gets 401/404. Export a scoped `GH_TOKEN` for the run instead.
+  - A worker could run `appdev ack` or `checkpoint`; the guard now refuses drain controls from subagents (Claude Code names them in hook events).
+  - Sandboxed Bash could not write the run's scratch directory; it is now the one write path a sandbox run adds.
+  - `check` and `start` warn when the checkout has no Git commit identity; without one, workers chose an author themselves, sometimes copying the owner's from the history.
+  - Workers are told that a language server is rooted at the shared checkout: in a task worktree, pyright resolved imports to the main checkout and reported a defined function as an unknown import.
 - The dashboard read a "PR #N" mention in a pull request title as an issue that pull request works on.
 - The agent registry kept only a worker's latest step, losing the dispatched task and its issue number, so the dashboard showed no issue in progress.
 - The README no longer says live acceptance is open; it links the record in issue #1 and names what that record does not cover.
@@ -12,6 +19,7 @@ Notable changes to AppDev. The project is an experimental alpha; versions follow
 - The recovery summary and `clean` say whether the process holding a worktree lock still runs.
 
 ### Added
+- `docs/NATIVE_CLAUDE_CODE_REUSE.md` holds the native-first architecture, decisions for all 12 official plugins and 10 native capabilities, and the recorded live acceptance results.
 - `appdev dashboard` has four views (overview, work board, branches and pull requests, runs), a *Needs you* list, the test-lock holder, pull request checks and review state, and Observed, Claimed or Verified labels on each status. It also writes the same data to a private `dashboard.json`.
 
 ### Fixed

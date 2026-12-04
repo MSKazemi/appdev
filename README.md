@@ -345,11 +345,11 @@ Local-only experimental pilot options use native Claude configuration and instal
 claude plugin install pr-review-toolkit@claude-plugins-official --scope local
 appdev start 1 --review-specialist=code-reviewer
 # Separate experiments; review prerequisites and effective managed settings first.
-appdev start 1 --native-sandbox
+GH_TOKEN=... appdev start 1 --native-sandbox  # a scoped token: the sandbox cannot reach the keyring
 appdev start 1 --native-metrics  # requires a trusted local OTLP receiver
 ```
 
-The options request a selected official foreground Sonnet reviewer, the native Bash sandbox, or metrics-only native OpenTelemetry to loopback. They do not install extensions, provision a collector, change target settings, or prove effective enforcement/receipt. They are rejected with `--publish` until live acceptance. Keep required independent review and existing gates; use the native plugin CLI for language servers. See the guide below for limitations.
+The options request a selected official foreground Sonnet reviewer, the native Bash sandbox, or metrics-only native OpenTelemetry to loopback. They do not install extensions, provision a collector or change target settings. They are rejected with `--publish`. All three passed a first live acceptance with Claude Code 2.1.336 on a disposable target; the [results](docs/NATIVE_CLAUDE_CODE_REUSE.md#8-live-acceptance-results-2026-12-04) list what was proven, the fixes it led to, and the limits: metrics always carry the account's email and organization id, and a language server resolves imports against the shared checkout rather than the task worktree. Keep required independent review and existing gates; use the native plugin CLI for language servers. See the guide below for limitations.
 
 
 Prefer native telemetry, language-server plugins, bundled skills and sandboxing over custom equivalents. See the [native capability reuse and compatibility guide](docs/NATIVE_CLAUDE_CODE_REUSE.md) for opt-in recipes, version constraints and acceptance gates. Dynamic workflows remain disabled inside AppDev because their separate scheduler, retry behavior and publication paths are not yet covered by the current foreground contract; the existing `Workflow` tool denial remains in place. Do not enable all official plugins by default.

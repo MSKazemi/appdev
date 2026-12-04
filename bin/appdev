@@ -335,6 +335,18 @@ preflight() {
     die 'subscription-style Claude authentication not verified; inspect claude auth status --text'
   fi
   GH_PROMPT_DISABLED=1 gh auth status --hostname github.com >/dev/null 2>&1 || die 'GitHub authentication failed; run gh auth login'
+  if [[ $mode == start && ${native_sandbox:-0} == 1 ]]; then
+    # The sandbox blocks the D-Bus socket of the system keyring, so a token
+    # kept there reaches gh outside the run but not inside it, where GitHub
+    # then answers 401/404. Never widen the sandbox for it.
+    local token_source
+    token_source=$(GH_PROMPT_DISABLED=1 gh auth status --hostname github.com --active --json hosts --jq '.hosts[][] | .tokenSource' 2>/dev/null) || token_source=unknown
+    case $token_source in
+      GH_TOKEN|GITHUB_TOKEN|GH_ENTERPRISE_TOKEN|GITHUB_ENTERPRISE_TOKEN|oauth_token) ;;
+      keyring) die 'native sandbox pilot: the gh token is in the system keyring, which sandboxed commands cannot reach; export a scoped GH_TOKEN for this run (do not open the keyring socket)' ;;
+      *) printf 'WARNING: cannot tell where gh keeps its token (%s); if sandboxed gh calls fail with 401/404, export a scoped GH_TOKEN.\n' "$token_source" >&2 ;;
+    esac
+  fi
   observed=$(GH_PROMPT_DISABLED=1 gh repo view "github.com/$repo" --json nameWithOwner,defaultBranchRef,viewerPermission --jq '[.nameWithOwner, .defaultBranchRef.name, .viewerPermission] | @tsv') || die 'cannot read intended repository with gh'
   IFS=$'\t' read -r observed branch permission <<< "$observed"
   [[ ${observed,,} == "${repo,,}" ]] || die 'GitHub repository does not match origin'
@@ -344,6 +356,11 @@ preflight() {
   printf 'PREFLIGHT_OK: %s (main, %s); Claude Code %s\n' "$repo" "$permission" "$version"
   printf 'Still verify effective Claude permissions, subscription/overage settings, Project scopes, CI and branch rules.\n'
   printf 'Runs need the target permission rule "Bash(%s/appdev/*)"; without it tests and checkpoints are refused.\n' "$common"
+  # Seen live: without one, workers invented an author or copied the owner's
+  # name and address from the history.
+  if [[ -z $(git -C "$root" config user.email || true) || -z $(git -C "$root" config user.name || true) ]]; then
+    printf 'WARNING: no Git commit identity (user.name/user.email) for this checkout; set one in the target before starting, or workers will choose an author themselves.\n' >&2
+  fi
   if [[ -n $(git -C "$root" status --porcelain) ]]; then
     printf 'WARNING: working tree has changes; preserve them and use isolated worktrees.\n' >&2
   fi
@@ -925,7 +942,7 @@ case "$mode" in
     claude -p --model sonnet --effort "$effort" --permission-mode dontAsk \
       --setting-sources project,local --strict-mcp-config --settings "$run/settings.json" \
       --append-system-prompt-file "$brief" \
-      --append-subagent-system-prompt "Work only on the Brain's assigned task in its verified worktree. Do not claim issues, change project status, publish PRs, merge, deploy, alter policy or spend resources. Use foreground commands only and use $APPDEV_LAUNCHER test -- COMMAND for every local test, from your worktree or as cd WORKTREE_PATH && $APPDEV_LAUNCHER test -- COMMAND. That must be the whole Bash call: no pipes, redirections, other commands or file edits around it. Keep other shell calls short and plain, since worktree isolation refuses compound commands it cannot verify. Read, Edit and Write files by their path inside your worktree, not the shared checkout; writes elsewhere may be denied${scratch:+, except in the private scratch directory $scratch}. Do not start a full suite unless target policy requires it and Brain assigned it. Report exact scope, SHA, checks, failures, uncommitted changes and limitations; do not spawn nested agents." \
+      --append-subagent-system-prompt "Work only on the Brain's assigned task in its verified worktree. Do not claim issues, change project status, publish PRs, merge, deploy, alter policy or spend resources. Use foreground commands only and use $APPDEV_LAUNCHER test -- COMMAND for every local test, from your worktree or as cd WORKTREE_PATH && $APPDEV_LAUNCHER test -- COMMAND. That must be the whole Bash call: no pipes, redirections, other commands or file edits around it. Keep other shell calls short and plain, since worktree isolation refuses compound commands it cannot verify. Read, Edit and Write files by their path inside your worktree, not the shared checkout; writes elsewhere may be denied${scratch:+, except in the private scratch directory $scratch}. A language server (LSP) is rooted at the shared checkout, not your worktree: its definitions and import diagnostics can describe the shared checkout's files, so check the path it names and confirm with Read and tests before acting on one. Do not start a full suite unless target policy requires it and Brain assigned it. Report exact scope, SHA, checks, failures, uncommitted changes and limitations; do not spawn nested agents." \
       --output-format stream-json --verbose "$goal" | python3 "$monitor" stream "$run"
     codes=("${PIPESTATUS[@]}")
     set -e
