@@ -51,7 +51,7 @@ def short(value):
 
 def new_row(now):
     return {"state": "UNKNOWN", "phase": "No activity reported", "first": now, "last": now,
-            "model": "", "requested_model": "", "description": "", "role": "", "tool": ""}
+            "model": "", "requested_model": "", "description": "", "task": "", "role": "", "tool": ""}
 
 
 def update(row, now, state, phase, tool="", terminal=False):
@@ -215,6 +215,10 @@ class AgentRegistry:
                     for field, value in (("description", args.get("description")), ("role", args.get("subagent_type"))):
                         if clean(value):
                             child[field] = clean(value, 160 if field == "description" else 80)
+                    # Progress events later replace the description with the current
+                    # step; keep the dispatch text, which names the issue.
+                    if clean(args.get("description")) and not child.get("task"):
+                        child["task"] = clean(args.get("description"), 160)
                     remember_request(child, clean(args.get("model"), 80))
                     self.routing_alert(tool_id, child, alerts)
                     if child["state"] == "UNKNOWN":

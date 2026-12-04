@@ -5,6 +5,7 @@ Notable changes to AppDev. The project is an experimental alpha; versions follow
 ## [Unreleased]
 
 ### Fixed
+- The agent registry kept only a worker's latest step, losing the dispatched task and its issue number, so the dashboard showed no issue in progress.
 - The recovery summary of a killed run lists worktrees changed since that run started instead of "unknown".
 - The recovery summary and `clean` say whether the process holding a worktree lock still runs.
 
