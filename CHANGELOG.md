@@ -4,6 +4,10 @@ Notable changes to AppDev. The project is an experimental alpha; versions follow
 
 ## [Unreleased]
 
+### Fixed
+- Turning off Claude Code's own attribution did not stop a model from typing a co-author line: a worker did, and a live `ship` published that commit. Unless the target's Claude settings ask for attribution, the guard now refuses commit and pull request commands containing an AI co-author or "generated with" line, and pushes of unpublished commits that carry one.
+- README: corrected outdated statements on attribution and live validation, used the installed `appdev` command in examples, and completed the file table.
+
 ## [0.5.2-alpha] - 2026-12-04
 
 ### Added

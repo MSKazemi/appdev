@@ -463,6 +463,90 @@ def target_sets_attribution(root):
     return False
 
 
+def target_wants_attribution(root):
+    """Whether the target's own Claude settings ask for attribution text."""
+    for name in ("settings.json", "settings.local.json"):
+        try:
+            data = load(Path(root) / ".claude" / name)
+        except (OSError, ValueError):
+            continue
+        if not isinstance(data, dict):
+            continue
+        text = data.get("attribution")
+        if data.get("includeCoAuthoredBy") is True or (isinstance(text, dict) and any(text.values())):
+            return True
+    return False
+
+
+# Attribution lines naming an AI assistant. The start may also be a quote, "=" or
+# a literal \n, so that the line is found inside a shell command. A person who is
+# called Claude does not match: the model name or Anthropic's address is required.
+AI_ATTRIBUTION = re.compile(
+    r"""(?:^|["'=\n]|\\n)[ \t]*(?:"""
+    r"""co-authored-by:[^\n"']*?(?:noreply@anthropic\.com|\bclaude[ \t]+(?:code|opus|sonnet|haiku|fable)\b"""
+    r"""|\bgithub[ \t]+copilot\b|\bchatgpt\b|\bopenai[ \t]+codex\b)"""
+    r"""|(?:\U0001F916[ \t]*)?generated[ \t]+(?:with|by)[ \t]+\[?claude[ \t]+code\b)""",
+    re.IGNORECASE | re.MULTILINE)
+ATTRIBUTION_REFUSED = ("an AI co-author or \"generated with\" line is not allowed: this target's Claude "
+                       "settings do not ask for attribution. ")
+GIT_VALUE_OPTIONS = {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env",
+                     "--attr-source", "--super-prefix"}
+PUSH_VALUE_OPTIONS = {"-o", "--push-option", "--repo", "--receive-pack", "--exec"}
+
+
+def writes_message(tokens):
+    """A command that records a commit message or pull request text."""
+    n = names(tokens)
+    for i, name in enumerate(n):
+        words = list(operands(tokens[i + 1:], GIT_VALUE_OPTIONS | {"-R", "--repo"}))
+        if name == "git" and words[:1] and words[0] in ("commit", "commit-tree", "merge", "tag", "interpret-trailers"):
+            return True
+        if name == "gh" and words[:1] == ["pr"] and words[1:2] and words[1] in ("create", "edit", "merge", "comment"):
+            return True
+    return False
+
+
+def pushed_attribution(parts, cwd):
+    """Short ids of unpublished commits a push would send that carry AI
+    attribution, such as work prepared by an earlier run. Best effort: a push
+    whose directory or source cannot be read from the command is not checked."""
+    found, directory = [], Path(cwd or ".")
+    for part in parts:
+        if part[:1] == ["cd"] and len(part) == 2:
+            directory = directory / part[1]
+            continue
+        if not git_push(part):
+            continue
+        rest = part[names(part).index("git") + 1:]
+        where = directory
+        for i, option in enumerate(rest[:-1]):
+            if option == "-C":
+                where = where / rest[i + 1]
+        if "push" not in rest:
+            continue
+        args = rest[rest.index("push") + 1:]
+        if "--delete" in args or "-d" in args:
+            continue
+        # A trailing file descriptor belongs to a redirection such as 2>&1.
+        words = [w for w in operands(args, PUSH_VALUE_OPTIONS) if not w.isdigit()]
+        if {"--all", "--mirror", "--branches"} & set(args):
+            sources = ["--branches"]
+        else:
+            sources = [w.lstrip("+").split(":")[0] for w in words[1:]] or ["HEAD"]
+        for source in sources:
+            if not source or (source.startswith("-") and source != "--branches"):
+                continue
+            try:
+                log = git(where, "log", "-n", "200", "--format=%h%x01%B%x00", source, "--not", "--remotes", "--")
+            except (OSError, subprocess.SubprocessError):
+                continue
+            for record in log.decode("utf-8", "replace").split("\0"):
+                short, _, message = record.strip().partition("\x01")
+                if short and AI_ATTRIBUTION.search(message):
+                    found.append(short)
+    return found
+
+
 def configure(run, launcher, root, publication, review_specialist="", native_sandbox=False, native_metrics=False,
               allow_opus=False, issues="",
               unattended=False, hours="", scratch=""):
@@ -482,6 +566,7 @@ def configure(run, launcher, root, publication, review_specialist="", native_san
     save(run / "before.json", {"worktrees": before})
     config = {"root": str(root), "publication": publication,
               "routing_policy": POLICY, "invocation_evidence": 1,
+              "refuse_ai_attribution": not target_wants_attribution(root),
               "allow_opus": allow_opus, "issues": [int(n) for n in issues.split(",") if n],
               "unattended": unattended, "deadline": time.time() + int(hours) * 3600 if hours else None,
               "native_pilots": {"review_specialist": review_specialist,
@@ -991,6 +1076,18 @@ def pretool(data, run, launcher):
     # Checked before the test-wrapper exemption, in every nested segment.
     if data.get("agent_id") and any(drain_control(part, launcher) for part in parts):
         return deny("Only the Brain acknowledges a drain or records checkpoints; finish your task and report to the Brain")
+    if config.get("refuse_ai_attribution"):
+        # Turning off Claude Code's own trailer does not stop a model from
+        # typing one. Seen live: a worker added it to its git commit -m, and a
+        # later ship published that commit.
+        # The whole command is searched, so heredoc bodies are covered.
+        if any(writes_message(p) for p in parts) and AI_ATTRIBUTION.search(command):
+            return deny("Remove the attribution line and run the command again: " + ATTRIBUTION_REFUSED)
+        commits = pushed_attribution(parts, data.get("cwd"))
+        if commits:
+            return deny(f"Unpublished commit(s) {', '.join(commits[:10])} carry it: " + ATTRIBUTION_REFUSED
+                        + "Reword those unpublished commits without the line, rerun the required checks and review "
+                          "on the new head, then push.")
     plain = shell_text(command)
     entry = CD_PREFIX.match(plain)
     wrapper = plain[entry.end():] if entry else plain
