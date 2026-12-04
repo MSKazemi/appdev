@@ -23,7 +23,7 @@ URGENT_SUBTYPES = {"task_started", "task_updated", "task_notification", "init"}
 # Network and provider failures that say nothing about the task itself.
 TRANSIENT_API_ERROR = re.compile(r"EAI_AGAIN|ECONN(?:RESET|REFUSED|ABORTED)|ETIMEDOUT|ENETUNREACH|EHOSTUNREACH|ENOTFOUND|"
                                  r"(?:Connection|Request) (?:error|timed out)|fetch failed|socket hang up|[Oo]verloaded|"
-                                 r"[Cc]an't reach|API Error: (?:5\d\d)\b")
+                                 r"[Cc]an't reach|[Cc]ouldn't connect|Unable to connect|ERR_PROXY_TUNNEL|API Error: (?:5\d\d)\b")
 
 
 def clean(value, limit=240):
@@ -292,6 +292,8 @@ class Observer:
             child = bool(event.get("parent_tool_use_id"))
             role = "WORKER" if child else "BRAIN"
             model = clean(msg.get("model"), 80)
+            if model.startswith("<"):
+                model = ""  # Claude Code's own error messages say "<synthetic>".
             context = f'call={short_id(event.get("parent_tool_use_id"))} observed={model or "not reported"} | ' if child else ""
             if model and child and model not in d["child_models"]:
                 d["child_models"].append(model)

@@ -318,6 +318,127 @@ def handoff(run, previous):
         handle.write(text + "\n")
 
 
+# Agent registry states (appdev_agents) that no longer count as working.
+AGENT_ENDED = {"COMPLETED", "FAILED", "INTERRUPTED", "RETURNED", "RETURN_ERROR"}
+
+
+def one_line(value, limit=110):
+    text = " ".join("".join(c if c.isprintable() else " " for c in str(value or "")[:limit * 4]).split())
+    return text if len(text) <= limit else text[:limit - 3] + "..."
+
+
+def span(seconds):
+    minutes = int(max(0, seconds) // 60)
+    return f"{minutes // 60} h {minutes % 60} min" if minutes >= 60 else f"{minutes} min" if minutes else "under a minute"
+
+
+def overview(run, root, life, now=None):
+    """What a person needs first: the state, why, who is working, what is saved and what to do."""
+    def read(name):
+        try:
+            data = load(run / name)
+            return data if isinstance(data, dict) else {}
+        except (OSError, ValueError):
+            return {}
+
+    now = time.time() if now is None else now
+    config, progress, outcome, checkpoint = map(read, ("config.json", "progress.json", "outcome.json", "checkpoint.json"))
+    live = life in {"RUNNING", "DRAIN_REQUESTED", "STARTING", "FINALIZING"}
+    result = outcome.get("outcome")
+    reasons = [str(x) for x in outcome.get("reasons") or []]
+    drained = checkpoint.get("reason") == "drained"
+    publish = config.get("publication") == "publish"
+    try:
+        slots = str(int((run / "slots").read_text().strip()))
+    except (OSError, ValueError):
+        slots = "1"
+    again = "appdev start " + slots + (" --publish" if publish else "")
+    issues = [n for n in config.get("issues") or [] if type(n) is int]
+    if issues:
+        again += " --issues=" + ",".join(map(str, issues))
+    recover = ["appdev recover          (see what was left behind)",
+               again + " --recover   (continue, once nothing old is still running)"]
+    why, steps = "", []
+    if life == "STARTING":
+        state, steps = "STARTING: preparing; Claude has not started yet", ["appdev status           (check again)"]
+    elif live:
+        state = {"DRAIN_REQUESTED": "STOPPING: finishing work already started; nothing new begins",
+                 "FINALIZING": "FINISHING: checking the results"}.get(life, "RUNNING")
+        steps = ["appdev agents --watch   (live view of every agent)",
+                 "appdev logs -f          (live activity)"]
+        if life == "RUNNING":
+            steps.append("appdev stop             (finish safely and stop)")
+    elif result == "CHECKPOINT_RECORDED":
+        reason = outcome.get("checkpoint_reason")
+        state = {"finished": "DONE: the run finished and saved a checkpoint",
+                 "drained": "STOPPED on request: work was saved at a checkpoint",
+                 "blocked": "BLOCKED: the run could not continue"}.get(reason, "ENDED with a checkpoint")
+        why = "The final report says what is blocking it." if reason == "blocked" else ""
+        steps = ["read the final report (below)", again + "   (when you want the next run)"]
+    elif result or not live:
+        state = "NEEDS YOU: the run did not end cleanly"
+        if outcome.get("end_reason") == "transient API error":
+            why = "The connection to Claude failed. This is usually temporary and not a problem with your code."
+        elif outcome.get("end_reason") == "API error":
+            why = "Claude stopped with an API error; the final report has the message."
+        elif not result:
+            why = "No result was recorded: the run was killed, the machine stopped, or Claude never started."
+        elif drained or (run / "drain.request").exists():
+            why = "A stop was requested but the run did not confirm that it saved its work."
+        elif reasons:
+            why = "AppDev could not verify the ending: " + one_line("; ".join(reasons), 160)
+        steps = recover
+    lines = ["=== What is going on ===", "State:   " + state]
+    if why:
+        lines.append("Why:     " + why)
+    try:
+        started = (run / "before.json").stat().st_mtime
+        ended = outcome.get("time") if not live else now
+        if isinstance(ended, (int, float)):
+            lines.append("Time:    " + (f"running for {span(ended - started)}" if live else
+                                        f"ran {span(ended - started)}, ended {span(now - ended)} ago"))
+    except OSError:
+        pass
+    lines.append("Mode:    " + ("publish (may push, open and merge pull requests)" if publish else "local only (nothing is pushed)")
+                 + ("; issues " + ", ".join(f"#{n}" for n in issues) if issues else "; whole eligible backlog"))
+    registry = progress.get("agent_registry")
+    calls = [r for r in (registry.get("calls") or {}).values() if isinstance(r, dict)] if isinstance(registry, dict) else []
+    working = [r for r in calls if r.get("state") not in AGENT_ENDED] if live else []
+    if calls:
+        lines.append(f"Agents:  {len(working)} working, {len(calls) - len(working)} ended")
+    for r in working[:6]:
+        step = one_line(r.get("description"), 60)
+        task = one_line(r.get("task") or r.get("description") or r.get("role"), 70)
+        lines.append("  - " + task + (f"  [now: {step}]" if step and step != task else ""))
+    try:
+        rows = inventory(Path(root))
+    except (OSError, ValueError, subprocess.SubprocessError):
+        rows = None
+    saved = []
+    for row in rows or []:
+        branch = row["branch"].removeprefix("refs/heads/")
+        changed = len(row.get("changes") or [])
+        try:
+            ahead = int(git(row["path"], "rev-list", "--count", "refs/remotes/origin/main..HEAD").strip())
+        except (OSError, ValueError, subprocess.SubprocessError):
+            ahead = 0
+        parts = ([f"{ahead} commit(s) not on origin/main"] if ahead else []) + ([f"{changed} uncommitted file(s)"] if changed else [])
+        if parts:
+            saved.append(f"  - {one_line(branch, 60)}: " + ", ".join(parts))
+    if rows is None:
+        lines.append("Work:    could not read the worktrees")
+    elif saved:
+        lines.append("Work on this computer:")
+        lines += saved[:8] + ([f"  - and {len(saved) - 8} more (appdev branches)"] if len(saved) > 8 else [])
+    report = run / "final-report.md"
+    if not live and report.is_file():
+        lines.append("Report:  " + str(report))
+    if steps:
+        lines.append("Next:")
+        lines += ["  " + s for s in steps]
+    return "\n".join(lines)
+
+
 def describe(rows):
     for row in rows:
         print(f'{row["path"]} | {row["head"][:12]} | {row["branch"]} | '
@@ -1093,7 +1214,9 @@ def main():
         describe(inventory(Path(argv[0])))
         return 0
     run = Path(argv[0])
-    if action in {"snapshot", "runtime-verify"}:
+    if action == "overview":
+        print(overview(run, argv[1], argv[2]))
+    elif action in {"snapshot", "runtime-verify"}:
         try:
             if action == "snapshot":
                 snapshot_runtime(run, Path(argv[1]))

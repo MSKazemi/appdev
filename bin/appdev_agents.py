@@ -186,7 +186,7 @@ class AgentRegistry:
             if not parent and row["state"] in TERMINAL:
                 row["state"] = "UNKNOWN"
             model = clean(message.get("model"), 80)
-            if model:
+            if model and not model.startswith("<"):
                 if parent:
                     remember_observation(row, model)
                     self.routing_alert(parent, row, alerts)

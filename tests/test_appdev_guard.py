@@ -365,6 +365,33 @@ class GuardTests(unittest.TestCase):
         self.assertTrue(G.is_device("/dev/null"))
         self.assertFalse(G.is_device(self.linked / "missing"))
 
+    def test_overview_says_state_reason_saved_work_and_next_step(self):
+        (self.run_dir / "slots").write_text("2\n")
+        (self.run_dir / "before.json").write_text("{}")
+        (self.linked / "new.py").write_text("x = 1\n")
+        text = G.overview(self.run_dir, self.root, "NOT_RUNNING")
+        self.assertIn("NEEDS YOU", text)
+        self.assertIn("No result was recorded", text)
+        self.assertIn("appdev start 2 --recover", text)
+        self.assertIn("1 uncommitted file(s)", text)
+        (self.run_dir / "progress.json").write_text(json.dumps({"agent_registry": {"calls": {
+            "a": {"state": "ACTIVE", "task": "routine: #7 add a line", "description": "Writing calc.py"},
+            "b": {"state": "COMPLETED", "task": "review: #6"}}}}))
+        text = G.overview(self.run_dir, self.root, "RUNNING")
+        self.assertIn("State:   RUNNING", text)
+        self.assertIn("1 working, 1 ended", text)
+        self.assertIn("routine: #7 add a line  [now: Writing calc.py]", text)
+        self.assertIn("appdev stop", text)
+        self.assertNotIn("--recover", text)
+        outcome = {"outcome": "RECOVERY_REQUIRED", "reasons": ["x"], "end_reason": "transient API error", "time": time.time()}
+        (self.run_dir / "outcome.json").write_text(json.dumps(outcome))
+        self.assertIn("connection to Claude failed", G.overview(self.run_dir, self.root, "NOT_RUNNING"))
+        outcome = {"outcome": "CHECKPOINT_RECORDED", "reasons": [], "checkpoint_reason": "finished", "time": time.time()}
+        (self.run_dir / "outcome.json").write_text(json.dumps(outcome))
+        text = G.overview(self.run_dir, self.root, "NOT_RUNNING")
+        self.assertIn("DONE", text)
+        self.assertNotIn("--recover", text)
+
     def test_drain_gate(self):
         self.hook("SessionStart")
         self.assertFalse(self.denied("Agent", prompt="Implement", description="routine: small fix", model="haiku"))
