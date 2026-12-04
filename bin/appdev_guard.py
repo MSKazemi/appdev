@@ -451,6 +451,18 @@ def describe(rows):
             print("  " + repr(line))
 
 
+def target_sets_attribution(root):
+    """Whether the target's own Claude settings say what attribution to add."""
+    for name in ("settings.json", "settings.local.json"):
+        try:
+            data = load(Path(root) / ".claude" / name)
+        except (OSError, ValueError):
+            continue
+        if isinstance(data, dict) and ("attribution" in data or "includeCoAuthoredBy" in data):
+            return True
+    return False
+
+
 def configure(run, launcher, root, publication, review_specialist="", native_sandbox=False, native_metrics=False,
               allow_opus=False, issues="",
               unattended=False, hours="", scratch=""):
@@ -496,6 +508,10 @@ def configure(run, launcher, root, publication, review_specialist="", native_san
         "CLAUDE_CODE_SUBAGENT_MODEL": "haiku",
         "CLAUDE_CODE_SUBAGENT_MODEL_FORCE": "0",
     }}
+    if not target_sets_attribution(root):
+        # Runs do not load user settings, so without this Claude Code adds its
+        # own co-author trailer and footer to the target's commits and PRs.
+        settings["attribution"] = {"commit": "", "pr": ""}
     if scratch:
         # "//path" is an absolute filesystem path in permission rules.
         settings["permissions"] = {"allow": [f"{tool}(/{scratch}/**)" for tool in ("Read", "Write", "Edit")]}

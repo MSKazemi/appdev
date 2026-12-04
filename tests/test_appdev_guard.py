@@ -392,6 +392,14 @@ class GuardTests(unittest.TestCase):
         self.assertIn("DONE", text)
         self.assertNotIn("--recover", text)
 
+    def test_attribution_is_off_unless_the_target_sets_it(self):
+        G.configure(self.run_dir, LAUNCHER, self.root, "local")
+        self.assertEqual(G.load(self.run_dir / "settings.json")["attribution"], {"commit": "", "pr": ""})
+        (self.root / ".claude").mkdir(exist_ok=True)
+        (self.root / ".claude/settings.local.json").write_text('{"includeCoAuthoredBy": true}')
+        G.configure(self.run_dir, LAUNCHER, self.root, "local")
+        self.assertNotIn("attribution", G.load(self.run_dir / "settings.json"))
+
     def test_drain_gate(self):
         self.hook("SessionStart")
         self.assertFalse(self.denied("Agent", prompt="Implement", description="routine: small fix", model="haiku"))
