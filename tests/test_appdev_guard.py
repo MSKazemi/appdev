@@ -400,6 +400,64 @@ class GuardTests(unittest.TestCase):
         G.configure(self.run_dir, LAUNCHER, self.root, "local")
         self.assertNotIn("attribution", G.load(self.run_dir / "settings.json"))
 
+    def test_ai_attribution_lines_are_refused(self):
+        trailer = "Co-Authored-By: Claude <noreply@anthropic.com>"
+        refused = [
+            f'git commit -m "Add x" -m "{trailer}"',
+            f"git -C /tmp commit -m 'Add x\n\n{trailer}'",
+            "git commit -m $'Add x\\n\\nCo-authored-by: Claude Haiku 5.5 <a@example.invalid>'",
+            f"git commit -F - <<'EOF'\nAdd x\n\n{trailer}\nEOF",
+            f'git commit --amend --trailer="{trailer}" --no-edit',
+            'git commit -m "Add x" -m "Co-Authored-By: GitHub Copilot <c@example.invalid>"',
+        ]
+        allowed = [
+            'git commit -m "Add x" -m "Co-Authored-By: Claude Dupont <claude@example.invalid>"',
+            'git commit -m "Reject Co-Authored-By trailers of assistants"',
+            f'git log --grep "{trailer}"',
+            'git commit -m "Add x"',
+        ]
+        for command in refused:
+            self.assertTrue(self.denied("Bash", command=command), command)
+        for command in allowed:
+            self.assertFalse(self.denied("Bash", command=command), command)
+        G.configure(self.run_dir, LAUNCHER, self.root, "publish")
+        body = 'gh pr create --title t --body "Summary\n\n\U0001F916 Generated with [Claude Code](https://claude.com/claude-code)"'
+        self.assertTrue(self.denied("Bash", command=body))
+        self.assertFalse(self.denied("Bash", command='gh pr create --title t --body "Summary"'))
+        # A target that asks for attribution keeps it; an explicit "none" does not ask.
+        (self.root / ".claude").mkdir(exist_ok=True)
+        settings = self.root / ".claude/settings.json"
+        for text, refuse in (('{"attribution": {"commit": "", "pr": ""}}', True), ('{"includeCoAuthoredBy": false}', True),
+                             ('{"includeCoAuthoredBy": true}', False), ('{"attribution": {"commit": "x"}}', False)):
+            settings.write_text(text)
+            G.configure(self.run_dir, LAUNCHER, self.root, "local")
+            self.assertEqual(self.denied("Bash", command=refused[0]), refuse, text)
+
+    def test_push_of_prepared_commits_with_ai_attribution_is_refused(self):
+        G.configure(self.run_dir, LAUNCHER, self.root, "publish")
+        identity = ("-c", "user.name=Test", "-c", "user.email=test@example.invalid")
+        # "initial" counts as published.
+        self.git("update-ref", "refs/remotes/origin/main", "HEAD")
+        self.git("branch", "clean")
+        self.git("checkout", "-q", "-b", "task")
+        self.git(*identity, "commit", "-q", "--allow-empty", "-m", "Add x",
+                 "-m", "Co-Authored-By: Claude <noreply@anthropic.com>")
+        self.git("checkout", "-q", "main")
+
+        def push(command, cwd=self.root):
+            result = self.hook("PreToolUse", tool_name="Bash", tool_input={"command": command}, cwd=str(cwd))
+            return result.get("hookSpecificOutput", {}).get("permissionDecision") == "deny"
+
+        for command in ("git push origin task", "git push -u origin task:task 2>&1", "git push --all origin"):
+            self.assertTrue(push(command), command)
+        root = shlex.quote(str(self.root))
+        self.assertTrue(push(f"git -C {root} push origin task", cwd="/"))
+        self.assertTrue(push(f"cd {root} && git push origin task", cwd="/"))
+        for command in ("git push origin clean", "git push origin", "git push origin --delete task", "git push origin :task"):
+            self.assertFalse(push(command), command)
+        self.git("update-ref", "refs/remotes/origin/task", "task")
+        self.assertFalse(push("git push origin task"))
+
     def test_drain_gate(self):
         self.hook("SessionStart")
         self.assertFalse(self.denied("Agent", prompt="Implement", description="routine: small fix", model="haiku"))

@@ -79,11 +79,11 @@ The run's own commands (`test`, `checkpoint`, `ack`) live in a per-run copy of t
 {"permissions": {"allow": ["Bash(/home/you/my-app/.git/appdev/*)"]}}
 ```
 
-The form ending in `/:*` does not match. This rule also admits `appdev test -- COMMAND` for any command the guard does not refuse. Sessions skip your user settings, so a commit attribution preference belongs in the target's settings or hooks too.
+The form ending in `/:*` does not match. This rule also admits `appdev test -- COMMAND` for any command the guard does not refuse. Sessions skip your user settings; AI attribution in commits and pull requests is off unless the target's settings ask for it (see [Commit attribution](#commit-attribution)).
 
 Run the read-only preflight from the application checkout (start repeats it):
 ```bash
-~/projects/appdev/bin/appdev check
+appdev check
 ```
 Expect `PREFLIGHT_OK` for the intended repository. This checks local prerequisites, reported authentication, remote identity, default branch and write role; it does not verify actual subscription billing, token write scopes, Projects V2 permissions, branch rules or CI. If needed, log in with `claude auth login` and `gh auth login`; the owner can grant the required GitHub project scope via `gh auth refresh -s project` when authorized. Configure and verify scoped Claude permissions once in a trusted interactive session (`/permissions`), saved to the project or local scope of the target.
 
@@ -96,16 +96,20 @@ tmux new -s app-dev
 
 Start a local-first development pilot with two development slots:
 ```bash
-~/projects/appdev/bin/appdev start 2
+appdev start 2
 ```
 
-**Publication is now opt-in.** The default prepares changes locally and reads GitHub, without publishing PRs or changing the board. Only use `appdev start 3 --publish` for an application whose existing policies and permissions actually permit automated publication; it never waives human review, CI or branch protections. Keep a target local until its maintainer review requirements are satisfied. Foreground-only operation may reduce parallelism; measure actual concurrency rather than claiming the configured slot count is active.
+**Publication is opt-in.** The default prepares changes locally and reads GitHub, without publishing PRs or changing the board. Only use `appdev start 3 --publish` for an application whose existing policies and permissions actually permit automated publication; it never waives human review, CI or branch protections. Keep a target local until its maintainer review requirements are satisfied. Foreground-only operation may reduce parallelism; measure actual concurrency rather than claiming the configured slot count is active.
 
 From another terminal in the same application checkout or one of its linked worktrees:
 ```bash
-~/projects/appdev/bin/appdev status
-~/projects/appdev/bin/appdev stop
+appdev status
+appdev stop
 ```
+
+`appdev status` begins with **What is going on**: whether the run is running, done, blocked or needs you; why; the agents still working; work on this computer that is not on `origin/main`; the final report; and the commands to run next. Every run ends by printing the same summary. The sections under *Details* keep the underlying evidence.
+
+The examples use the installed `appdev` command. From an AppDev development checkout, use the path of its `bin/appdev` instead.
 
 ### Scoped runs and bigger models
 
@@ -222,23 +226,19 @@ A real limit needs an account or session that holds no write credential. Publish
 The default terminal display is now a concise timestamped activity feed. From another terminal in the same application checkout:
 
 ```bash
-../appdev/bin/appdev status
-../appdev/bin/appdev status --github
-../appdev/bin/appdev logs
-../appdev/bin/appdev logs --follow
+appdev status
+appdev status --github
+appdev logs
+appdev logs --follow
 # Sensitive raw diagnostic output, only when needed:
-../appdev/bin/appdev logs --raw
+appdev logs --raw
 ```
-
-Runs turn off Claude Code's own commit co-author trailer and pull request footer, unless the target's `.claude/settings.json` or `settings.local.json` sets `attribution` (or the older `includeCoAuthoredBy`); the target's settings then apply.
-
-`appdev status` begins with **What is going on**: whether the run is running, done, blocked or needs you; why; the agents still working; work on this computer that is not on `origin/main`; the final report; and the commands to run next. Every run ends by printing the same summary. The sections under *Details* keep the underlying evidence.
 
 Use `appdev logs --lines 100 --follow` to view the last 100 activity lines and follow the selected run (default 40; range 0–10000). Following stops by itself, with a one-line note on stderr, once that run is finalized, superseded or its launcher is gone; Ctrl+C stops only the viewer. The Brain's final report is saved in full as `final-report.md` in the private run directory (path shown by `appdev status`); the activity log shows it once instead of repeating a truncated copy. If a short follow-up comes after the full report, the longer earlier report is kept at the end of that file. Live and historical readable output uses color and aligned level/component labels on a suitable terminal; redirected output keeps the existing plain format. Set `APPDEV_COLOR=never` or `APPDEV_COLOR=always` before start, or use `logs --color auto|always|never`. `NO_COLOR` and `TERM=dumb` disable coloring even when forced. On a light terminal background set `APPDEV_THEME=light` (default `dark`) for darker teal, orange, green and grey; labels such as `WARN` and `ERROR` always carry the meaning, so color is never the only signal. Raw viewing is byte-preserving for the selected lines and never colored. Existing activity logs remain readable.
 
 Worker context uses short hashes of observed parent call identifiers; dispatch call identifiers correlate with worker output when the provider supplies them. Task identifiers use a separate namespace and are not assumed to be the same as call identifiers. Model names are marked requested or observed; elapsed values are based on locally received task start/end events, not provider execution timing. Repeated identical active progress is suppressed only in the readable log; raw events and snapshot counters are retained. Color indicates observed event type, not verified tests or merges. Readable logs sanitize control characters, not secrets. Status groups launcher, guard/recovery, observed workers and local tests while preserving the first lifecycle line.
 
-The example relative path assumes sibling checkouts; otherwise use the installed absolute path. From any directory, including the AppDev installation checkout, you may explicitly select a local application checkout for monitoring:
+From any directory, including the AppDev installation checkout, you may explicitly select a local application checkout for monitoring:
 
 ```bash
 appdev --repo ../my-app agents --watch
@@ -247,7 +247,7 @@ appdev --repo /path/to/my-app logs --follow
 appdev --repo /path/to/my-app issues --watch
 ```
 
-These examples assume `appdev` is installed or aliased; otherwise invoke the launcher's absolute path (or `./bin/appdev` from the pipeline checkout). The `--repo PATH` selector must precede the command and is supported only by `status`, `agents` (including `agent`), `logs` and `issues`. It never starts or stops a controller, scans unrelated repositories, or selects a target automatically. Run viewers use the selected checkout's Git common directory, including linked worktrees. The issue viewer reads the selected checkout's GitHub origin and does not require a recorded run. Agent and status views identify the selected checkout; a missing run message includes the target and selection hint, while invalid run metadata is reported separately. An empty target viewed with `agents` or `logs` does not initialize run metadata. Raw log stdout remains byte-preserving. Other commands must still be run from the intended application checkout.
+The `--repo PATH` selector must precede the command and is supported only by `status`, `agents` (including `agent`), `logs` and `issues`. It never starts or stops a controller, scans unrelated repositories, or selects a target automatically. Run viewers use the selected checkout's Git common directory, including linked worktrees. The issue viewer reads the selected checkout's GitHub origin and does not require a recorded run. Agent and status views identify the selected checkout; a missing run message includes the target and selection hint, while invalid run metadata is reported separately. An empty target viewed with `agents` or `logs` does not initialize run metadata. Raw log stdout remains byte-preserving. Other commands must still be run from the intended application checkout.
 
 Status shows the lock, configured slots, observed model and task events, recent activity and local worktrees. It distinguishes requested models from observed child models. Reported task states are not proof of worker health, acceptance or merges. Some CLI versions or mechanisms may omit task/model events. An old run started before this upgrade has no new telemetry: status still works, including the optional repository-wide GitHub snapshot, and logs reports their absence. Do not start a second controller or restart an active run solely to get the new display.
 
@@ -283,10 +283,10 @@ A closed-as-completed issue is **not independently verified solved**. Local-only
 From a target application checkout (no additional model or network calls):
 
 ```bash
-../appdev/bin/appdev agents
-../appdev/bin/appdev agents --watch
+appdev agents
+appdev agents --watch
 # --follow is an alias for --watch; refreshes every two seconds.
-APPDEV_COLOR=never ../appdev/bin/appdev agents
+APPDEV_COLOR=never appdev agents
 ```
 
 The viewer separates the Brain, observed Agent/Task invocations, and unlinked native agent tasks. It shows reported/observed model versus requested model, dispatch description, last tool/phase and receipt age. Configured slots are not a pool of running agents. `ACTIVE` means recent execution/response evidence; `WAITING` means an outstanding tool result (the tool may be executing), a reported task wait or API backoff; `STARTING` is a request/queued observation. `IDLE` requires an explicit idle report, not silence. `UNKNOWN` includes nonterminal observations older than 120 seconds or from an ended run. Tool returns and terminal task events are reported evidence, not acceptance or merge verification. Counts are observed invocation states, not actual process counts; unlinked tasks are not additive. The unobserved configured cap remainder is not verified idle capacity.
@@ -313,19 +313,15 @@ The session guard rejects missing or inconsistent class/alias requests without a
 From the target checkout:
 
 ```bash
-../appdev/bin/appdev status
-../appdev/bin/appdev recover
+appdev status
+appdev recover
 # After confirming old writers are gone and inspecting the inventory:
-../appdev/bin/appdev start 2 --recover
+appdev start 2 --recover
 ```
 
 The `recover` command is read-only and lists worktree HEADs, branches, locks and dirty paths. Starting after an unverified run requires the explicit `--recover` flag. The new run records all existing worktrees and references the previous run. Brain must reconcile that work before claiming replacements. The launcher does not commit, stash, reset, prune or back up file contents automatically; preserve the actual worktrees and inspect orphaned writers first. Do not run another controller against the same target from another clone/host. The local lock covers only one Git common directory and its linked worktrees. It cannot provide distributed exclusion or detect every orphan after forced termination.
 
-If an earlier appdev shell function was installed, remove it or use the absolute path above. Optional shell alias:
-```bash
-alias appdev="$HOME/projects/appdev/bin/appdev"
-# Then: appdev start 3; appdev status; appdev stop
-```
+If an earlier `appdev` shell function or alias exists, remove it so that the installed command is used.
 
 The launcher runs Claude in print mode with /goal and streaming JSON output. The `/goal` text holds only the completion condition for the run's publication mode (Claude Code limits it to 4000 characters); run-specific details such as the launcher and drain-marker paths are appended to the master prompt as a "This run" section in the private `brain-prompt.md`. Output is rendered by a standard-library monitor into readable activity; raw events are retained privately as described above. It explicitly disables experimental teams, forks, nested agents, advisor, dynamic workflows and native background tasks/agent view via environment flags and session settings, sets Haiku as the non-forced default subagent model, and sets the native Agent-tool cap to developer slots + 2. The cap is not a universal process limit. Verify effective settings, real model selection and actual limits. Use scoped CLI tools and native foreground subagents, not a permanent team for every role. Actual foreground parallelism depends on Claude Code. Three slots is a proposed starting limit; reduce it on constrained hosts and increase only after measurement (the launcher accepts 1-6). Full experimental team mode is an optional separate workflow, not required by this launcher.
 
@@ -337,8 +333,14 @@ What this means for operators:
 - Put rules the Brain must follow in the target's `CLAUDE.md`, and permission rules in its project or local settings.
 - To give a target extra tools, enable an installed plugin in the target's project settings (`"enabledPlugins": {"<plugin>@<marketplace>": true}`); that still loads under isolation (verified on 2.1.332). Plugins enabled only in user settings do not. A language-server plugin matching the target's language is a useful, low-cost choice. Avoid plugins whose skills start their own subagents: the routing guard denies Agent calls without a `routine:`/`review:`/`complex:`/`escalation:` description and explicit model. Managed (organization) plugins and policies always apply.
 - Git-level hooks, such as commit identity or attribution checks in your Git configuration, still run on every commit because they belong to Git, not Claude Code.
-- Commit and PR attribution follows Claude Code's default unless the target's project or local settings set it, for example `"attribution": {"commit": "", "pr": ""}`. An instruction in your user-level `CLAUDE.md` no longer reaches the session.
+- An instruction in your user-level `CLAUDE.md` does not reach the session, including one about commit attribution (see below).
 - Reasoning effort is set explicitly: `APPDEV_EFFORT=low|medium|high|xhigh|max` (default `high`) before `appdev start`.
+
+### Commit attribution
+
+AI attribution is off by default. Runs turn off Claude Code's own commit co-author trailer and pull request footer, and the guard refuses commit and pull request commands containing an AI co-author or "generated with" line, as well as pushes of unpublished commits that carry one (for example work prepared by an earlier run). To have attribution, ask for it in the target's `.claude/settings.json` or `settings.local.json` with a non-empty `attribution` text or `"includeCoAuthoredBy": true`. Human co-authors are not affected.
+
+The guard reads commands, so this is a safety net: a message taken from a file (`git commit -F FILE`, `gh pr create --body-file`) is not read at that step, such a commit is caught only at push when the guard can tell what is pushed, and other tools' wording may not be recognized. Use a Git hook where it must never happen.
 
 ### Reuse native Claude Code capabilities
 
@@ -364,7 +366,7 @@ The Brain audits the existing backlog and PRs, sets dependency-aware work packet
 
 ## GitHub integration
 
-GitHub is the source of truth for existing Projects V2, epics, child issues, dependencies, milestones, PRs and CI. The Brain uses authenticated gh/API calls and discovers real board fields, permissions and branch policies before making changes. No separate GitHub service is required. See the [integration contract and live acceptance checklist](docs/DEVELOPMENT_AND_MERGE_WORKFLOW.md#native-github-integration-contract). Projects write access and real target CI behavior have not yet been validated. The launcher delegates GitHub operations to Claude; it is not an independent enforcement engine.
+GitHub is the source of truth for existing Projects V2, epics, child issues, dependencies, milestones, PRs and CI. The Brain uses authenticated gh/API calls and discovers real board fields, permissions and branch policies before making changes. No separate GitHub service is required. See the [integration contract and live acceptance checklist](docs/DEVELOPMENT_AND_MERGE_WORKFLOW.md#native-github-integration-contract). Publish runs, including `ship`, have opened and merged pull requests after CI checks on real GitHub ([issue #1](https://github.com/MSKazemi/appdev/issues/1), [issue #32](https://github.com/MSKazemi/appdev/issues/32)). Projects write access has not been validated. The launcher delegates GitHub operations to Claude; it is not an independent enforcement engine.
 
 ## Local test admission and graceful shutdown
 
@@ -373,10 +375,10 @@ Startup now records `STARTING` and performs initial inventory without holding th
 All admitted local test commands share a Git-common-directory lock. For example, from a Python application's intended worktree:
 
 ```bash
-/path/to/appdev/bin/appdev test -- uv run pytest tests/test_example.py
+appdev test -- uv run pytest tests/test_example.py
 ```
 
-From elsewhere, enter the worktree in the same command: `cd /path/to/worktree && /path/to/appdev/bin/appdev test -- uv run pytest`. Only this form is accepted: one plain path (no quotes, `$` or other shell syntax) and no further chaining.
+From elsewhere, enter the worktree in the same command: `cd /path/to/worktree && appdev test -- uv run pytest`. Inside a run, workers use the run's own copy of the launcher by its absolute path. Only this form is accepted: one plain path (no quotes, `$` or other shell syntax) and no further chaining.
 
 The command hook denies recognized direct test invocations (e.g. `pytest`, `uv run pytest`, `python -m pytest`, common package test commands) and points to this wrapper. The wrapper waits up to 480 seconds (`APPDEV_TEST_LOCK_WAIT` changes this) to acquire the lock, exits 75 on acquisition timeout, and otherwise returns the test command's status. It serializes test commands, not subprocesses inside one suite; select test-worker counts appropriate to the host. A test command can still be interrupted by CLI/OS limits. Use targeted tests and existing CI whenever the target permits; never skip mandatory local tests.
 
@@ -394,6 +396,12 @@ The launcher uses session-specific `--settings` with command hooks, without modi
 | [bin/appdev_monitor.py](bin/appdev_monitor.py) | Local event rendering and best-effort progress snapshot |
 | [bin/appdev_agents.py](bin/appdev_agents.py) | Read-only agent observation registry and `appdev agents` viewer |
 | [bin/appdev_routing.py](bin/appdev_routing.py) | Declared model-routing policy and model-family evidence |
+| [bin/appdev_clean.py](bin/appdev_clean.py) | Branch and worktree cleanup |
+| [bin/appdev_dashboard.py](bin/appdev_dashboard.py) | Static dashboard page and its data |
+| [bin/appdev_evidence.py](bin/appdev_evidence.py) | Advisory test evidence by commit |
+| [bin/appdev_queue.py](bin/appdev_queue.py) | Bounded, reboot-safe run queue |
+| [bin/appdev_report.py](bin/appdev_report.py) | `appdev branches` and `appdev retro` reports |
+| [install.sh](install.sh), [scripts/update.sh](scripts/update.sh) | Per-user installation and updates |
 | [scripts/check-release.sh](scripts/check-release.sh) | Offline regression gate and opt-in release secret scan |
 | [CHANGELOG.md](CHANGELOG.md) | Notable changes |
 | [tests/test_appdev.sh](tests/test_appdev.sh) | Offline launcher regression tests |
@@ -437,7 +445,7 @@ The same commands run in GitHub Actions, together with ShellCheck (warnings and 
 
 These checks run fake Claude and GitHub CLIs. They cover argument and preflight guards, admission, locking, drain, checkpoint, monitor and exit semantics, but they do not prove Claude's real scheduling, permissions, model selection, drain compliance, or CI and merge behavior. The CI workflow is the current record of which checks pass; see [CHANGELOG.md](CHANGELOG.md) for changes. First live pilot: a disposable authorized repository with multiple independent issues, existing CI and a stop request while work and CI are active. Verify that no new issues are claimed, current work is safely finished or checkpointed, and main stays healthy. Measure throughput and resource use before scaling to real applications.
 
-No target application CI, branch protection, VM, credentials or billing settings changed. Prior docs remain optional references; the master prompt and this README take precedence. Keep this shared repository on main. More automation is justified only by observed problems, not as an initial requirement.
+Other documents are optional references; the master prompt and this README take precedence. More automation is justified only by observed problems.
 
 Official references: [Claude Code /goal](https://code.claude.com/docs/en/goal), [CLI reference](https://code.claude.com/docs/en/cli-reference), [subagents](https://code.claude.com/docs/en/sub-agents), [permission modes](https://code.claude.com/docs/en/permission-modes).
 
