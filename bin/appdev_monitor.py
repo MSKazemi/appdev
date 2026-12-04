@@ -24,6 +24,8 @@ URGENT_SUBTYPES = {"task_started", "task_updated", "task_notification", "init"}
 TRANSIENT_API_ERROR = re.compile(r"EAI_AGAIN|ECONN(?:RESET|REFUSED|ABORTED)|ETIMEDOUT|ENETUNREACH|EHOSTUNREACH|ENOTFOUND|"
                                  r"(?:Connection|Request) (?:error|timed out)|fetch failed|socket hang up|[Oo]verloaded|"
                                  r"[Cc]an't reach|[Cc]ouldn't connect|Unable to connect|ERR_PROXY_TUNNEL|API Error: (?:5\d\d)\b")
+# Seen live: "You've hit your weekly limit · resets 5am (Europe/Rome)", status 429.
+USAGE_LIMIT = re.compile(r"\bhit your (?:[\w-]+ )?limit\b|\busage limit\b", re.I)
 
 
 def clean(value, limit=240):
@@ -384,8 +386,15 @@ class Observer:
             lines.append(("RESULT", d["result"] + "; not merge verification"))
             report = event.get("result")
             failed = event.get("is_error") is True
-            d["api_error"] = failed and isinstance(report, str) and report.lstrip().startswith("API Error")
-            d["api_transient"] = d["api_error"] and bool(TRANSIENT_API_ERROR.search(report))
+            text = report if isinstance(report, str) else ""
+            # Claude Code marks API endings with terminal_reason and the HTTP status;
+            # the text does not always start with "API Error".
+            d["api_error"] = failed and (event.get("terminal_reason") == "api_error"
+                                         or type(event.get("api_error_status")) is int
+                                         or text.lstrip().startswith("API Error"))
+            d["usage_limit"] = d["api_error"] and bool(USAGE_LIMIT.search(text))
+            d["api_transient"] = d["api_error"] and not d["usage_limit"] and bool(TRANSIENT_API_ERROR.search(text))
+            d["api_error_text"] = clean(text, 160) if d["api_error"] else ""
             message = clean(report, 1200)
             kept_earlier = False
             if not message and self.last_brain_raw:

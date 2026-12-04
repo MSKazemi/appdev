@@ -5,6 +5,7 @@ Notable changes to AppDev. The project is an experimental alpha; versions follow
 ## [Unreleased]
 
 ### Fixed
+- A run stopped by the Claude usage limit was not recognised as an API ending: the outcome gave only generic reasons. API endings are now also recognised by Claude Code's `terminal_reason` and status code, and a usage-limit ending is named in the outcome and in `status`, with the reset time.
 - A dropped or refused connection to Claude is recognised as a transient API error, and the monitor no longer reports the model of Claude Code's own error messages as the Brain model.
 - `status` starts with a plain "What is going on" summary: state, reason, running agents, unmerged and uncommitted work, final report and next commands. The same summary ends every run.
 - The guard refused the run's own test wrapper when a worker reached it through `..` from its worktree; an absolute path that resolves to the launcher is now accepted.
