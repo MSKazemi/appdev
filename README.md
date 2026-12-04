@@ -6,7 +6,7 @@ AppDev is a lightweight, local-first autonomous software engineering launcher. I
 
 The goal is more **verified engineering work per unit of model usage**, not simply more agents or autonomous merges. The master prompt is the operating specification. The launcher supplies deterministic local admission and recovery evidence around that workflow.
 
-> **Alpha and trust boundary:** use only on an authorized, trusted, disposable target first. The default local mode does not intentionally publish changes, but is not a security sandbox or credential-isolation mechanism. Do not supply production or administrator credentials, and do not let untrusted issue/PR text override engineering instructions. Live multi-agent and graceful-drain acceptance remains open. See [security guidance](SECURITY.md) and [known limitations](#validation-and-status).
+> **Alpha and trust boundary:** use only on an authorized, trusted, disposable target first. The default local mode does not intentionally publish changes, but is not a security sandbox or credential-isolation mechanism. Do not supply production or administrator credentials, and do not let untrusted issue/PR text override engineering instructions. Live acceptance of multi-agent work, graceful drain and restart was recorded on disposable targets in [issue #1](https://github.com/MSKazemi/appdev/issues/1); recovery after an interrupted, unverified run and real GitHub Projects write access have not been accepted live. See [security guidance](SECURITY.md) and [known limitations](#validation-and-status).
 
 ## Why AppDev?
 
@@ -416,7 +416,7 @@ Run only on an explicitly authorized disposable GitHub repository with main, a r
 4. While work is active, issue `appdev stop`. Verify acknowledgement, no new dispatch/claims, completion or a safe checkpoint of already admitted work, and preservation of dirty changes. Compare worktree refs and contents as appropriate; status metadata alone is not a backup.
 5. Where a real CI run is already pending on the authorized disposable target, verify that drain records it as pending instead of waiting indefinitely. Use read-only GitHub status. Never fabricate a green check or bypass human review.
 6. Verify final exit and outcome. `CHECKPOINT_RECORDED` is local evidence only; `RECOVERY_REQUIRED` is a valid conservative result for an interrupted or unverified run. If needed, inspect `appdev recover`, confirm previous writers have stopped, and only then run `appdev start 2 --recover`. Verify reconciliation without duplicate claims or discarded changes. A second stop must also finish or report recovery required truthfully.
-7. Record only redacted summaries, exact commits, observed events, before/after worktree evidence, test commands, pending CI state, actual blockers and final outcome in [issue #1](https://github.com/MSKazemi/appdev/issues/1). Keep raw transcripts private. Do not close the issue until the live acceptance criteria are met.
+7. Record only redacted summaries, exact commits, observed events, before/after worktree evidence, test commands, pending CI state, actual blockers and final outcome in [issue #1](https://github.com/MSKazemi/appdev/issues/1). Keep raw transcripts private. Issue #1 holds the completed first pilot; record repeat pilots and regressions in a new issue.
 
 The release checker and fake-CLI suites do not replace this pilot.
 
