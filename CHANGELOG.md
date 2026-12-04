@@ -4,6 +4,12 @@ Notable changes to AppDev. The project is an experimental alpha; versions follow
 
 ## [Unreleased]
 
+## [0.5.2-alpha] - 2026-12-04
+
+### Added
+- `docs/NATIVE_CLAUDE_CODE_REUSE.md` holds the native-first architecture, decisions for all 12 official plugins and 10 native capabilities, and the recorded live acceptance results.
+- `appdev dashboard` has four views (overview, work board, branches and pull requests, runs), a *Needs you* list, the test-lock holder, pull request checks and review state, and Observed, Claimed or Verified labels on each status. It also writes the same data to a private `dashboard.json`.
+
 ### Fixed
 - Runs added Claude Code's co-author trailer to target commits, which repository hooks may reject. Attribution is now off unless the target's own Claude settings set it.
 - A run stopped by the Claude usage limit was not recognised as an API ending: the outcome gave only generic reasons. API endings are now also recognised by Claude Code's `terminal_reason` and status code, and a usage-limit ending is named in the outcome and in `status`, with the reset time.
@@ -23,12 +29,6 @@ Notable changes to AppDev. The project is an experimental alpha; versions follow
 - The README no longer says live acceptance is open; it links the record in issue #1 and names what that record does not cover.
 - The recovery summary of a killed run lists worktrees changed since that run started instead of "unknown".
 - The recovery summary and `clean` say whether the process holding a worktree lock still runs.
-
-### Added
-- `docs/NATIVE_CLAUDE_CODE_REUSE.md` holds the native-first architecture, decisions for all 12 official plugins and 10 native capabilities, and the recorded live acceptance results.
-- `appdev dashboard` has four views (overview, work board, branches and pull requests, runs), a *Needs you* list, the test-lock holder, pull request checks and review state, and Observed, Claimed or Verified labels on each status. It also writes the same data to a private `dashboard.json`.
-
-### Fixed
 - A checkpoint claim about one branch was also shown for any branch whose name it contained, such as `-03` for `-03b`.
 
 ## [0.5.1-alpha] - 2026-12-04
@@ -185,7 +185,8 @@ First tagged alpha. It also includes all earlier launcher, guard, monitor and do
 - Cite the Agent SDK run_id ordering contract at both comparisons in the monitor and agent registry.
 - README notes that `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS` does not cover MCP tasks, so in publish mode a background MCP task can outlive a graceful drain.
 
-[Unreleased]: https://github.com/MSKazemi/appdev/compare/v0.5.1-alpha...HEAD
+[Unreleased]: https://github.com/MSKazemi/appdev/compare/v0.5.2-alpha...HEAD
+[0.5.2-alpha]: https://github.com/MSKazemi/appdev/compare/v0.5.1-alpha...v0.5.2-alpha
 [0.5.1-alpha]: https://github.com/MSKazemi/appdev/compare/v0.5.0-alpha...v0.5.1-alpha
 [0.5.0-alpha]: https://github.com/MSKazemi/appdev/compare/v0.4.0-alpha...v0.5.0-alpha
 [0.4.0-alpha]: https://github.com/MSKazemi/appdev/compare/v0.3.2-alpha...v0.4.0-alpha
