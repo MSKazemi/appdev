@@ -578,20 +578,26 @@ case "$mode" in
     run_rc=0
     run=$(current_run) || run_rc=$?
     unfinished=0
+    life=RUNNING
     if flock -n 9; then
+      life=NOT_RUNNING
       printf 'NOT_RUNNING\n'
       # Sampled under the lock, so a launcher cannot be finalizing meanwhile.
       [[ -z "$run" || -f "$run/outcome.json" ]] || unfinished=1
     elif [[ -n "$run" && -f "$run/exit-code" ]]; then
       if [[ -f "$run/outcome.json" ]]; then
+        life=FINALIZED
         printf 'FINALIZED (launcher lock still held)\n'
         lock_holders 9>&-
       else
+        life=FINALIZING
         printf 'FINALIZING (launcher lock held)\n'
       fi
     elif [[ -n "$run" && -f "$run/drain.request" ]]; then
+      life=DRAIN_REQUESTED
       printf 'DRAIN_REQUESTED (launcher lock held)\n'
     elif [[ -n "$run" && -f "$run/startup.pending" ]]; then
+      life=STARTING
       printf 'STARTING (launcher lock held; Claude not admitted)\n'
     else
       printf 'RUNNING (launcher lock held)\n'
@@ -605,6 +611,11 @@ case "$mode" in
       no_run_message
     fi
     if [[ -n "$run" ]]; then
+      if command -v python3 >/dev/null && [[ -f "$guard" ]]; then
+        printf '\n'
+        GIT_OPTIONAL_LOCKS=0 python3 -B "$guard" overview "$run" "$root" "$life" 2>/dev/null || printf 'Summary unavailable; see the details below.\n'
+        printf '\nDetails\n'
+      fi
       printf '\n=== Launcher / run ===\nRun: %s\n' "$run"
       if (( unfinished )); then
         printf 'No outcome was recorded: the run ended without finalizing (for example a power-off or kill).\n'
@@ -959,6 +970,8 @@ case "$mode" in
     printf 'Claude exited (%s); monitor exited (%s). Reconcile final transcript and GitHub before declaring completion.\n' "$rc" "$monitor_rc" >&2
     final_rc=0
     python3 -B "$guard" finalize "$run" "$root" "$rc" "$monitor_rc" || final_rc=$?
+    # The same plain summary that status shows, so the ending explains itself.
+    { printf '\n'; GIT_OPTIONAL_LOCKS=0 python3 -B "$guard" overview "$run" "$root" NOT_RUNNING; } >&2 || true
     if [[ -n $scratch ]]; then
       if (( rc == 0 && monitor_rc == 0 && final_rc == 0 )) && found=$(find "$scratch" \( -name .git -o -name HEAD \) -print -quit) && [[ -z $found ]]; then
         rm -rf -- "$scratch"

@@ -356,7 +356,7 @@ expect_fail bash "$appdev" agents --unknown
 [[ $(bash "$appdev" status) != *'No outcome was recorded'* ]]
 # A power-off leaves a run without an outcome; status must say how to continue.
 mv "$run1/outcome.json" "$run1/outcome.saved"
-[[ $(bash "$appdev" status) == NOT_RUNNING*'No outcome was recorded'*'start --recover'* ]]
+[[ $(bash "$appdev" status) == NOT_RUNNING*'What is going on'*'NEEDS YOU'*'appdev recover'*'No outcome was recorded'*'start --recover'* ]]
 mv "$run1/outcome.saved" "$run1/outcome.json"
 # A leftover process holding the run lock is named instead of only reported.
 exec 6>"$state/run.lock"; flock -n 6
