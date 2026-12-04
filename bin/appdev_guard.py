@@ -171,6 +171,32 @@ def inventory(root):
 HANDOFF_LIMIT = 40000
 
 
+def lock_state(reason):
+    """Whether the process named in a worktree lock reason still runs, else None."""
+    found = re.search(r"\(pid (\d+)(?: start (\d+))?\)", reason)
+    if not found:
+        return None
+    pid, start = found.groups()
+    try:
+        # Field 22, the start time; the command name before ")" may hold spaces.
+        actual = Path(f"/proc/{pid}/stat").read_text(errors="replace").rsplit(")", 1)[1].split()[19]
+    except FileNotFoundError:
+        return f"locking process {pid} is not running"
+    except (OSError, IndexError):
+        return f"locking process {pid} could not be checked"
+    if start is None:
+        return f"a process with id {pid} is running; it may be unrelated"
+    return f"locking process {pid} " + ("is still running" if actual == start else "is not running (its id was reused)")
+
+
+def worktree_locks(root):
+    """(path, reason) for each locked worktree."""
+    for record in git(root, "worktree", "list", "--porcelain", "-z").split(b"\0\0"):
+        fields = dict(os.fsdecode(x).partition(" ")[::2] for x in record.split(b"\0") if x)
+        if "locked" in fields:
+            yield fields.get("worktree", "?"), fields["locked"]
+
+
 def printable_text(value, limit):
     """The tail of a model- or tool-written value, without control characters."""
     text = value if isinstance(value, str) else ""
@@ -222,15 +248,28 @@ def handoff(run, previous):
     lines += ["- " + printable_text(x, 400) for x in reasons] if isinstance(reasons, list) else []
     lines += ["", "## Checkpoint note (" + printable_text(checkpoint.get("reason") or "none", 40) + ")", "",
               printable_text(checkpoint.get("note"), 6000) or "No checkpoint note."]
-    lines += ["", "## Worktrees changed since that checkpoint", ""]
+    recorded, since = checkpoint.get("worktrees"), "that checkpoint"
+    if not isinstance(recorded, list):
+        # A killed run records no checkpoint; its own starting inventory still compares.
+        recorded, since = read(previous / "before.json").get("worktrees"), "that run started (it recorded no checkpoint)"
+    lines += ["", "## Worktrees changed since " + since, ""]
     try:
-        old = {x["path"]: x for x in checkpoint["worktrees"]}
+        old = {x["path"]: x for x in recorded}
         new = {x["path"]: x for x in read(run / "before.json")["worktrees"]}
         changed = [p for p in sorted(old.keys() | new.keys()) if old.get(p) != new.get(p)]
         lines += ["- " + printable_text(p, 400) + (" (removed)" if p not in new else " (new)" if p not in old else "")
                   for p in changed] or ["None observed."]
     except (KeyError, TypeError):
         lines.append("Unknown: no comparable inventory.")
+    try:
+        locks = list(worktree_locks(read(run / "config.json")["root"]))
+    except (KeyError, OSError, ValueError, subprocess.SubprocessError):
+        locks = []
+    if locks:
+        lines += ["", "## Locked worktrees (observed now)", ""]
+        lines += [f"- {printable_text(path, 400)}: {printable_text(reason, 200) or 'no reason'}"
+                  + (f"; {lock_state(reason)}" if lock_state(reason) else "") for path, reason in locks]
+        lines.append("A finished locking process is not proof that nothing else uses the worktree; AppDev never unlocks.")
     lines += ["", "## Agent calls, newest first", ""]
     try:
         for call in reversed(agent_reports(previous / "events.jsonl")):

@@ -4,6 +4,10 @@ Notable changes to AppDev. The project is an experimental alpha; versions follow
 
 ## [Unreleased]
 
+### Fixed
+- The recovery summary of a killed run lists worktrees changed since that run started instead of "unknown".
+- The recovery summary and `clean` say whether the process holding a worktree lock still runs.
+
 ### Added
 - `appdev dashboard` has four views (overview, work board, branches and pull requests, runs), a *Needs you* list, the test-lock holder, pull request checks and review state, and Observed, Claimed or Verified labels on each status. It also writes the same data to a private `dashboard.json`.
 

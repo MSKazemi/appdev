@@ -11,9 +11,12 @@ import json
 import os
 from pathlib import Path
 import re
+import shlex
 import subprocess
 import sys
 import time
+
+from appdev_guard import lock_state
 
 ALWAYS_KEEP = ("main", "master", "develop", "gh-pages", "release/*")
 LOG = "deleted-branches.log"
@@ -219,7 +222,10 @@ def plan(root, remote, any_worktree, agent_worktrees, only=()):
                 elif never_used(root, name):
                     why = "its worktree has no commits yet"
                 elif "locked" in tree:
-                    why = "its worktree is locked"
+                    state = lock_state(tree["locked"])
+                    why = "its worktree is locked" + (f"; {state}" if state else "")
+                    if state and "not running" in state:
+                        why += f" (if nothing else uses it: git worktree unlock {shlex.quote(tree['worktree'])})"
                 elif not path.is_dir():
                     why = "its worktree is missing; see git worktree prune"
                 elif busy_reason := worktree_busy(path):

@@ -137,7 +137,7 @@ A run that ends on an API error stays `RECOVERY_REQUIRED`. `status` says whether
 
 Admitted tests share one lock per repository. Running a full suite by hand through `appdev test` while a run is active makes the run's tests wait, and after 480 seconds fail with exit 75. That message and `appdev status` name the holding process, how long it has held the lock, its worktree and its command.
 
-A `start --recover` run also gets `previous-summary.md`: the earlier outcome, checkpoint note, worker reports and worktrees changed since. It is private and unverified.
+A `start --recover` run also gets `previous-summary.md`: the earlier outcome, checkpoint note, worker reports, worktrees changed since (since the run started if it recorded no checkpoint) and, for locked worktrees, whether the locking process still runs. `clean` reports the same and never unlocks. It is private and unverified.
 
 ### Ship prepared work and clean up branches
 
