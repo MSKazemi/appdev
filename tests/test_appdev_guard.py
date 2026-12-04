@@ -156,6 +156,22 @@ class GuardTests(unittest.TestCase):
                         "cd x && " + prefix + "bash -c 'git push'", "cd x && cd y && " + prefix + "pytest"):
             self.assertTrue(self.denied("Bash", command=command), command)
 
+    def test_launcher_reached_through_parent_directories(self):
+        # Seen live: a worker in its worktree called <worktree>/../../bin/appdev.
+        detour = str(LAUNCHER.parent / "../tests/../bin/appdev")
+        self.assertFalse(self.denied("Bash", command=detour + " test --tail 30 -- python3 -m unittest -q"))
+        self.assertTrue(self.denied("Bash", command=detour + " test -- pytest | tail"))
+        self.assertTrue(self.denied("Bash", command="pytest -q"))
+        # A relative path depends on the shell's directory; an absolute path to another file is not the launcher.
+        self.assertTrue(self.denied("Bash", command="bin/../bin/appdev test -- pytest -q"))
+        with tempfile.TemporaryDirectory() as other:
+            fake = Path(other) / "appdev"
+            fake.write_text("#!/bin/sh\n")
+            self.assertTrue(self.denied("Bash", command=str(fake) + " test -- pytest -q"))
+            # A symlinked directory is followed before "..", as the kernel does.
+            (Path(other) / "link").symlink_to(LAUNCHER.parent.parent / "tests")
+            self.assertFalse(self.denied("Bash", command=f"{other}/link/../bin/appdev test -- pytest -q"))
+
     def test_quoted_heredoc_body_is_data(self):
         # A quoted heredoc body is literal text for its program (source code, a note,
         # a commit message). Apostrophes, ampersands and command words inside it must

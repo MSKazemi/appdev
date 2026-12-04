@@ -5,6 +5,7 @@ Notable changes to AppDev. The project is an experimental alpha; versions follow
 ## [Unreleased]
 
 ### Fixed
+- The guard refused the run's own test wrapper when a worker reached it through `..` from its worktree; an absolute path that resolves to the launcher is now accepted.
 - The README records the live acceptance of recovery after a run killed mid-work (#51) and its limits.
 - Found in live acceptance of the native pilots (#6), Claude Code 2.1.336:
   - Every `--native-sandbox` run ended `RECOVERY_REQUIRED`. The sandbox shows absent protected dotfiles (`.bashrc`, `.mcp.json`, `.claude/settings.json`, ...) as `/dev/null` character devices, so a checkpoint taken from sandboxed Bash never matched the launcher's own inventory, and test evidence never counted a tree as clean. Untracked character devices are now ignored; Git cannot track them.
