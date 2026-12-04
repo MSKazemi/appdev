@@ -99,6 +99,12 @@ class RegistryTests(unittest.TestCase):
             self.assertIn("Model routing (family only): match=1 | mismatch=1 | unknown=3", out.getvalue())
             self.assertIn("routing=MISMATCH", out.getvalue())
 
+    def test_dispatch_task_survives_progress_descriptions(self):
+        self.emit(assistant(None, "sonnet", tool("a", "Agent", description="routine: #889 add a line", model="haiku")))
+        self.emit(task("task_progress", "t", task_type="local_agent", tool_use_id="a", description="Running Commit locally"))
+        self.assertEqual(self.calls()["a"]["description"], "Running Commit locally")
+        self.assertEqual(self.calls()["a"]["task"], "routine: #889 add a line")
+
     def test_interleaved_workers_and_exact_tool_results(self):
         self.emit(assistant(None, "sonnet", tool("a", "Agent", description="Implement issue 1", model="haiku"),
                             tool("b", "Task", description="Review issue 2", model="sonnet")))

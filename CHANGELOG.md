@@ -12,6 +12,7 @@ Notable changes to AppDev. The project is an experimental alpha; versions follow
   - Sandboxed Bash could not write the run's scratch directory; it is now the one write path a sandbox run adds.
   - `check` and `start` warn when the checkout has no Git commit identity; without one, workers chose an author themselves, sometimes copying the owner's from the history.
   - Workers are told that a language server is rooted at the shared checkout: in a task worktree, pyright resolved imports to the main checkout and reported a defined function as an unknown import.
+- The agent registry kept only a worker's latest step, losing the dispatched task and its issue number, so the dashboard showed no issue in progress.
 - The recovery summary of a killed run lists worktrees changed since that run started instead of "unknown".
 - The recovery summary and `clean` say whether the process holding a worktree lock still runs.
 

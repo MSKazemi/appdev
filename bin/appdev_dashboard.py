@@ -448,7 +448,7 @@ def active_agents(people, life, now):
             continue
         first, seen = r.get("first"), age(r, now)
         rows.append([name, view_state(r, life, now), r.get("model") or "unknown",
-                     "coordinates the run" if name == "Brain" else r.get("description") or r.get("role"),
+                     "coordinates the run" if name == "Brain" else r.get("task") or r.get("description") or r.get("role"),
                      r.get("phase"), r.get("tool"),
                      duration(now - first) if isinstance(first, (int, float)) else "unknown",
                      duration(seen) + " ago" if seen is not None else "unknown"])
@@ -624,7 +624,7 @@ def board(numbers, live, people, rows, repo, closed):
     if live:
         for name, r in people:
             if name != "Brain" and r.get("state") not in TERMINAL:
-                text = str(r.get("description") or "")
+                text = str(r.get("task") or r.get("description") or "")
                 for n in [int(x) for x in re.findall(r"#([0-9]{1,6})(?![0-9])", text)]:
                     working.setdefault(n, clean_text(text))
     linked = {}
@@ -875,7 +875,7 @@ def render(root, run, life, remote=None, refresh=False, now=None, repo=None, git
     people.sort(key=lambda item: item[1].get("state") in TERMINAL)
     view.append(table(["Who", "State", "Model", "Routing", "Task", "Last report"],
                       [[name, view_state(r, life, now), r.get("model") or "unknown",
-                        "" if name == "Brain" else comparison(r), r.get("description") or r.get("role"), r.get("phase")]
+                        "" if name == "Brain" else comparison(r), r.get("task") or r.get("description") or r.get("role"), r.get("phase")]
                        for name, r in people[:25]], "No agent activity observed."))
     out.append("\n".join(view) + "</section></main>")
 
