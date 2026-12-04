@@ -391,6 +391,21 @@ class GuardTests(unittest.TestCase):
         self.assertTrue(text.startswith("# Previous run run.previous"), text)
         self.assertIn("Outcome: RECOVERY_REQUIRED", text)
 
+    def test_handoff_compares_a_killed_run_and_reports_locks(self):
+        previous = self.run_dir.parent / "run.killed"
+        previous.mkdir()
+        row = {"path": "/gone", "head": "a"}
+        (previous / "before.json").write_text(json.dumps({"worktrees": [row]}))
+        (self.run_dir / "before.json").write_text(json.dumps({"worktrees": [dict(row, head="b")]}))
+        (self.run_dir / "config.json").write_text(json.dumps({"root": "/repo"}))
+        listing = [("/repo/tree", "claude agent x (pid 999999999 start 5)")]
+        with mock.patch.object(G, "worktree_locks", return_value=iter(listing)):
+            G.handoff(self.run_dir, previous)
+        text = (self.run_dir / "previous-summary.md").read_text()
+        self.assertIn("since that run started (it recorded no checkpoint)", text)
+        self.assertIn("- /gone\n", text)
+        self.assertIn("/repo/tree: claude agent x (pid 999999999 start 5); locking process 999999999 is not running", text)
+
     def test_handoff_summarizes_an_interrupted_run(self):
         previous = self.run_dir.parent / "run.previous"
         previous.mkdir()

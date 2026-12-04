@@ -171,6 +171,23 @@ class CleanTests(unittest.TestCase):
         self.assertIn("squashed", self.branches())
         self.assertIn("squashed", self.remote_branches())
 
+    def test_a_locked_worktree_stays_and_names_a_finished_locker(self):
+        tree = self.top / "locked"
+        self.git("worktree", "add", "-q", str(tree), "merged")
+        gone = subprocess.Popen(["true"])
+        gone.wait()
+        self.git("worktree", "lock", "--reason", f"claude agent x (pid {gone.pid} start 1)", str(tree))
+        out = self.clean("--yes", "--worktrees")
+        self.assertIn(f"locking process {gone.pid} is not running", out)
+        self.assertIn("git worktree unlock", out)
+        start = Path(f"/proc/{os.getpid()}/stat").read_text().rsplit(")", 1)[1].split()[19]
+        self.git("worktree", "unlock", str(tree))
+        self.git("worktree", "lock", "--reason", f"x (pid {os.getpid()} start {start})", str(tree))
+        out = self.clean("--yes", "--worktrees")
+        self.assertIn("is still running", out)
+        self.assertNotIn("git worktree unlock", out)
+        self.assertTrue(tree.is_dir())
+
     def test_only_limits_the_scope(self):
         self.clean("--yes", "--only=squashed")
         self.assertIn("merged", self.branches())
