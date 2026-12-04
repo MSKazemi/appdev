@@ -7,6 +7,7 @@ Notable changes to AppDev. The project is an experimental alpha; versions follow
 ### Fixed
 - The dashboard read a "PR #N" mention in a pull request title as an issue that pull request works on.
 - The agent registry kept only a worker's latest step, losing the dispatched task and its issue number, so the dashboard showed no issue in progress.
+- The README no longer says live acceptance is open; it links the record in issue #1 and names what that record does not cover.
 - The recovery summary of a killed run lists worktrees changed since that run started instead of "unknown".
 - The recovery summary and `clean` say whether the process holding a worktree lock still runs.
 
