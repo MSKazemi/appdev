@@ -188,6 +188,12 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual([c["issue"] for c in board["Prepared locally"]], [7])
         self.assertEqual([b["evidence"] for b in board["Prepared locally"][0]["badges"]], ["Verified", "Claimed"])
         self.assertEqual(board["Queued in this run"][0]["issue"], 1)
+        self.save("progress.json", {"agent_registry": {"version": 1, "calls": {"w": {
+            "state": "ACTIVE", "task": "routine: #7 resolve the clash", "description": "Running Commit locally"}}}})
+        working = {}
+        D.render(self.root, self.run_dir, "RUNNING", repo=repo, data=working, now=D.time.time())
+        self.assertEqual([c["issue"] for c in working["board"]["In progress"]], [7])
+        self.assertEqual(working["agents_now"][0][3], "routine: #7 resolve the clash")
         rows = {r["name"]: r for r in data["branches"]}
         self.assertIsNone(rows["integration/appdev-2026-12-01"]["claim"])  # the 01b claim is another branch
         self.assertEqual((rows["fix/7-clash"]["pr"], rows["fix/7-clash"]["checks"]), (None, "-"))
