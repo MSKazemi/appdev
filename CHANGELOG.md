@@ -4,6 +4,9 @@ Notable changes to AppDev. The project is an experimental alpha; versions follow
 
 ## [Unreleased]
 
+### Fixed
+- While a run was active, `appdev status` suggested `appdev logs -f`, which was rejected. It now suggests `appdev logs --follow`, and `-f` is accepted as well.
+
 ### Changed
 - The README is now a short start page: quick start, requirements, commands and limits. The detailed sections moved to `docs/USER_GUIDE.md` and `docs/RUNTIME_REFERENCE.md`.
 

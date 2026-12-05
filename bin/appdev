@@ -175,7 +175,7 @@ case "$mode" in
     shift
     while (( $# )); do
       case "$1" in
-        --follow) follow=1 ;;
+        --follow|-f) follow=1 ;;
         --raw) raw=1 ;;
         --lines)
           [[ $# -ge 2 && $2 =~ ^[0-9]{1,5}$ ]] || die 'logs --lines requires an integer from 0 to 10000'

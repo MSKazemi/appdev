@@ -365,7 +365,7 @@ def overview(run, root, life, now=None):
         state = {"DRAIN_REQUESTED": "STOPPING: finishing work already started; nothing new begins",
                  "FINALIZING": "FINISHING: checking the results"}.get(life, "RUNNING")
         steps = ["appdev agents --watch   (live view of every agent)",
-                 "appdev logs -f          (live activity)"]
+                 "appdev logs --follow    (live activity)"]
         if life == "RUNNING":
             steps.append("appdev stop             (finish safely and stop)")
     elif result == "CHECKPOINT_RECORDED":
