@@ -10,6 +10,7 @@ Notable changes to AppDev. The project is an experimental alpha; versions follow
 - While a run was active, `appdev status` suggested `appdev logs -f`, which was rejected. It now suggests `appdev logs --follow`, and `-f` is accepted as well.
 
 ### Changed
+- `docs/NATIVE_CLAUDE_CODE_REUSE.md` records a live comparison with native dynamic workflows (they stay disabled), an observation of the completion rule, and versions, licences and measured usage for the reuse matrix.
 - The README is now a short start page: quick start, requirements, commands and limits. The detailed sections moved to `docs/USER_GUIDE.md` and `docs/RUNTIME_REFERENCE.md`.
 
 ## [0.5.3-alpha] - 2026-12-04
