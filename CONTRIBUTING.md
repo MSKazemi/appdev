@@ -1,6 +1,6 @@
 # Contributing to AppDev
 
-Thanks for helping improve this experimental launcher. Start with the [README](README.md), [master prompt](AUTONOMOUS_DEVELOPMENT_MASTER_PROMPT.md) and [security policy](SECURITY.md). Use GitHub Issues to propose a focused change and check for existing work before opening another issue.
+Thanks for helping improve this experimental launcher. Start with the [README](README.md), [user guide](docs/USER_GUIDE.md), [master prompt](AUTONOMOUS_DEVELOPMENT_MASTER_PROMPT.md) and [security policy](SECURITY.md). Use GitHub Issues to propose a focused change and check for existing work before opening another issue.
 
 ## Development
 
