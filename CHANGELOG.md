@@ -4,6 +4,9 @@ Notable changes to AppDev. The project is an experimental alpha; versions follow
 
 ## [Unreleased]
 
+### Changed
+- The README is now a short start page: quick start, requirements, commands and limits. The detailed sections moved to `docs/USER_GUIDE.md` and `docs/RUNTIME_REFERENCE.md`.
+
 ## [0.5.3-alpha] - 2026-12-04
 
 ### Fixed
