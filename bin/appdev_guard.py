@@ -2,6 +2,7 @@
 """Session-local admission and conservative shutdown evidence; not a sandbox."""
 from contextlib import contextmanager
 import fcntl
+import fnmatch
 import hashlib
 import json
 import os
@@ -11,6 +12,7 @@ import shlex
 import stat
 import subprocess
 import sys
+import tempfile
 import time
 
 from appdev_routing import POLICY, admission_error
@@ -332,7 +334,107 @@ def span(seconds):
     return f"{minutes // 60} h {minutes % 60} min" if minutes >= 60 else f"{minutes} min" if minutes else "under a minute"
 
 
-def overview(run, root, life, now=None):
+@contextmanager
+def throwaway_objects(root):
+    """Let merge checks write Git objects without adding any to the repository."""
+    real = os.fsdecode(git(root, "rev-parse", "--path-format=absolute", "--git-path", "objects").rstrip(b"\n"))
+    names = ("GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES")
+    before = {name: os.environ.get(name) for name in names}
+    with tempfile.TemporaryDirectory(prefix="appdev-objects.") as scratch:
+        os.environ.update({names[0]: scratch, names[1]: real})
+        try:
+            yield
+        finally:
+            for name, value in before.items():
+                if value is None:
+                    os.environ.pop(name, None)
+                else:
+                    os.environ[name] = value
+
+
+# Branches examined for "already in main"; the rest are listed without that check.
+CHECK_LIMIT = 60
+
+
+def local_work(root, github=False):
+    """Overview lines for work that exists on this computer and is not yet in main.
+
+    Covers every local branch, with or without a worktree. A branch whose
+    changes already reached main (also by squash or rebase) is only counted.
+    """
+    import appdev_clean as clean  # imported late: it imports this module
+    try:
+        rows = inventory(root)
+        tips = dict(clean.refs(root, "refs/heads/"))
+        remote = dict(clean.refs(root, "refs/remotes/origin/"))
+        keep = clean.kept_patterns(root)
+    except (OSError, ValueError, subprocess.SubprocessError, clean.CleanError):
+        return ["Work:    could not read the worktrees and branches"]
+    pulls, note = None, []
+    if github:
+        try:
+            pulls = clean.github(root, "pr", "list", "--state", "all", "--limit", "300",
+                                 "--json", "number,state,headRefName,headRefOid,baseRefName")
+        except (OSError, subprocess.SubprocessError, clean.CleanError):
+            pulls = None
+        if pulls is None:
+            note = ["  Pull requests could not be read from GitHub."]
+    merged_heads = {p["headRefOid"] for p in pulls or [] if p["state"] == "MERGED" and p["baseRefName"] == "main"}
+    base = "refs/remotes/origin/main"
+    entries = [(row["branch"].removeprefix("refs/heads/"), row["head"], len(row.get("changes") or []), row) for row in rows]
+    checked_out = {name for name, *_ in entries}
+    entries += [(name, sha, 0, None) for name, sha in sorted(tips.items()) if name not in checked_out]
+    dirty, unfinished, landed, examined = [], [], 0, 0
+    with throwaway_objects(root):
+        for name, sha, changed, row in entries:
+            kept = any(fnmatch.fnmatchcase(name, pattern) for pattern in keep)
+            try:
+                ahead = int(git(root, "rev-list", "--count", f"{base}..{sha}", "--").strip())
+            except (OSError, ValueError, subprocess.SubprocessError):
+                ahead = 0
+            reason = None
+            if ahead and examined < CHECK_LIMIT:
+                examined += 1
+                try:
+                    reason = clean.merged_reason(root, sha, base, merged_heads)
+                except (OSError, subprocess.SubprocessError, clean.CleanError):
+                    reason = None
+            removable = name in tips and not kept and (row is None or row["path"] != rows[0]["path"])
+            if not changed and (not ahead or reason):
+                landed += bool(removable and (reason or not clean.never_used(root, name)))
+                continue
+            parts = []
+            if ahead and reason:
+                parts.append("its commits are already in main")
+            elif ahead:
+                parts.append(f"{ahead} commit(s) not on origin/main")
+                if name != "main":
+                    parts.append("not pushed" if name not in remote else
+                                 "pushed" if remote[name] == sha else "differs from its branch on origin")
+            if changed:
+                parts.append(f"{changed} uncommitted file(s)")
+            matches = [p for p in pulls or [] if p["headRefName"] == name and name != "main"]
+            found = sorted(matches, key=lambda p: (p["state"] != "OPEN", -p["number"]))
+            if found:
+                parts.append(f'PR #{found[0]["number"]} {found[0]["state"].lower()}')
+            elif pulls is not None and ahead and not reason and name != "main":
+                parts.append("no pull request found")
+            if row is None:
+                parts.append("branch without a folder")
+            label = name if name != "detached" else "detached " + row["path"]
+            (dirty if changed else unfinished).append(f"  - {one_line(label, 60)}: " + ", ".join(parts))
+    shown = dirty + unfinished
+    lines = []
+    if shown:
+        lines.append("Work on this computer (not yet in main, as of the last fetch):")
+        lines += shown[:12] + ([f"  - and {len(shown) - 12} more (appdev branches)"] if len(shown) > 12 else [])
+        lines += note if github else ["  appdev status --github also shows each branch's pull request."]
+    if landed:
+        lines.append(f"Merged:  {landed} other local branch(es) are already in main; appdev clean previews their removal.")
+    return lines
+
+
+def overview(run, root, life, now=None, github=False):
     """What a person needs first: the state, why, who is working, what is saved and what to do."""
     def read(name):
         try:
@@ -413,26 +515,7 @@ def overview(run, root, life, now=None):
         step = one_line(r.get("description"), 60)
         task = one_line(r.get("task") or r.get("description") or r.get("role"), 70)
         lines.append("  - " + task + (f"  [now: {step}]" if step and step != task else ""))
-    try:
-        rows = inventory(Path(root))
-    except (OSError, ValueError, subprocess.SubprocessError):
-        rows = None
-    saved = []
-    for row in rows or []:
-        branch = row["branch"].removeprefix("refs/heads/")
-        changed = len(row.get("changes") or [])
-        try:
-            ahead = int(git(row["path"], "rev-list", "--count", "refs/remotes/origin/main..HEAD").strip())
-        except (OSError, ValueError, subprocess.SubprocessError):
-            ahead = 0
-        parts = ([f"{ahead} commit(s) not on origin/main"] if ahead else []) + ([f"{changed} uncommitted file(s)"] if changed else [])
-        if parts:
-            saved.append(f"  - {one_line(branch, 60)}: " + ", ".join(parts))
-    if rows is None:
-        lines.append("Work:    could not read the worktrees")
-    elif saved:
-        lines.append("Work on this computer:")
-        lines += saved[:8] + ([f"  - and {len(saved) - 8} more (appdev branches)"] if len(saved) > 8 else [])
+    lines += local_work(Path(root), github)
     report = run / "final-report.md"
     if not live and report.is_file():
         lines.append("Report:  " + str(report))
@@ -449,6 +532,36 @@ def describe(rows):
               + (" | locked" if row["locked"] else ""))
         for line in row.get("changes", [])[:20]:
             print("  " + repr(line))
+
+
+def explain_inventory(rows):
+    """What the recovery listing means and what to do with it. Reads only."""
+    lines = ["", "=== How to read this (nothing was changed) ===",
+             "Each line above is one folder: path | commit | branch | changed or untracked files."]
+    attention = []
+    for row in rows:
+        facts = []
+        if row.get("error"):
+            facts.append("its status could not be read")
+        if row.get("changes"):
+            facts.append(f'{len(row["changes"])} uncommitted file(s); see: git -C {shlex.quote(row["path"])} status')
+        if row.get("reason") is not None:
+            state = lock_state(row["reason"])
+            facts.append("locked" + (f" ({state})" if state else ""))
+        if row.get("prunable"):
+            facts.append("the folder is missing")
+        if facts:
+            attention.append(f'  - {row["path"]}: ' + "; ".join(facts))
+    if attention:
+        lines.append("Look at these before a new run:")
+        lines += attention
+    else:
+        lines.append("No uncommitted files, locks or missing folders.")
+    lines += ["Next:",
+              "  appdev status            (how the last run ended, work not yet in main, the exact restart command)",
+              "  appdev start N --recover (only when no earlier Claude or test process still uses these folders)",
+              "  appdev clean             (preview which merged branches can be removed)"]
+    return "\n".join(lines)
 
 
 def target_sets_attribution(root):
@@ -1332,11 +1445,16 @@ def main():
     action, *argv = sys.argv[1:]
     os.umask(0o077)
     if action == "inventory":
-        describe(inventory(Path(argv[0])))
+        rows = inventory(Path(argv[0]))
+        describe(rows)
+        reasons = dict(worktree_locks(Path(argv[0])))
+        for row in rows:
+            row["reason"] = reasons.get(row["path"])
+        print(explain_inventory(rows))
         return 0
     run = Path(argv[0])
     if action == "overview":
-        print(overview(run, argv[1], argv[2]))
+        print(overview(run, argv[1], argv[2], github=argv[3:] == ["--github"]))
     elif action in {"snapshot", "runtime-verify"}:
         try:
             if action == "snapshot":

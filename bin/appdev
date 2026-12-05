@@ -613,7 +613,7 @@ case "$mode" in
     if [[ -n "$run" ]]; then
       if command -v python3 >/dev/null && [[ -f "$guard" ]]; then
         printf '\n'
-        GIT_OPTIONAL_LOCKS=0 python3 -B "$guard" overview "$run" "$root" "$life" 2>/dev/null || printf 'Summary unavailable; see the details below.\n'
+        GIT_OPTIONAL_LOCKS=0 python3 -B "$guard" overview "$run" "$root" "$life" ${2:+"$2"} 2>/dev/null || printf 'Summary unavailable; see the details below.\n'
         printf '\nDetails\n'
       fi
       printf '\n=== Launcher / run ===\nRun: %s\n' "$run"

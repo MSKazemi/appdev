@@ -394,6 +394,68 @@ class GuardTests(unittest.TestCase):
         self.assertIn("DONE", text)
         self.assertNotIn("--recover", text)
 
+    def test_overview_lists_branches_without_a_folder_and_counts_landed_ones(self):
+        identity = ("-c", "user.name=Test", "-c", "user.email=test@example.invalid")
+        self.git("update-ref", "refs/remotes/origin/main", "HEAD")
+
+        def branch(name):
+            self.git("checkout", "-q", "-b", name, "main")
+            (self.root / f"{name}.py").write_text(name + "\n")
+            self.git("add", f"{name}.py")
+            self.git(*identity, "commit", "-q", "-m", name)
+            self.git("checkout", "-q", "main")
+
+        for name in ("waiting", "pushed", "squashed"):
+            branch(name)
+        self.git("update-ref", "refs/remotes/origin/pushed", "pushed")
+        # main receives "squashed" as a different commit, as a squash merge does.
+        self.git("merge", "-q", "--squash", "squashed")
+        self.git(*identity, "commit", "-q", "-m", "squashed (#1)")
+        self.git("update-ref", "refs/remotes/origin/main", "HEAD")
+        count = lambda: subprocess.check_output(["git", "-C", str(self.root), "count-objects", "-v"])
+        before = count()
+        text = "\n".join(G.local_work(self.root))
+        self.assertIn("waiting: 1 commit(s) not on origin/main, not pushed, branch without a folder", text)
+        self.assertIn("pushed: 1 commit(s) not on origin/main, pushed, branch without a folder", text)
+        self.assertNotIn("  - squashed", text)
+        self.assertIn("Merged:  1 other local branch(es) are already in main", text)
+        self.assertIn("status --github", text)
+        # The merge check leaves no objects behind in the repository.
+        self.assertEqual(count(), before)
+        self.assertNotIn("GIT_OBJECT_DIRECTORY", os.environ)
+
+        rows = [{"headRefName": "waiting", "number": 7, "state": "OPEN", "headRefOid": "x", "baseRefName": "main"}]
+        with mock.patch("appdev_clean.github", return_value=rows):
+            text = "\n".join(G.local_work(self.root, github=True))
+        self.assertIn("PR #7 open", text)
+        self.assertIn("pushed, no pull request found", text)
+        with mock.patch("appdev_clean.github", return_value=None):
+            self.assertIn("could not be read", "\n".join(G.local_work(self.root, github=True)))
+
+    def test_recovery_listing_says_what_needs_a_look_and_what_next(self):
+        (self.linked / "new.py").write_text("x = 1\n")
+        self.git("worktree", "lock", "--reason", "held (pid 999999999 start 1)", str(self.linked))
+        out = subprocess.run([sys.executable, "-B", str(BASE / "bin/appdev_guard.py"), "inventory", str(self.root)],
+                             check=True, capture_output=True, text=True).stdout
+        self.assertIn("nothing was changed", out)
+        self.assertIn("1 uncommitted file(s)", out)
+        self.assertIn("locking process 999999999 is not running", out)
+        self.assertIn("--recover", out)
+
+    def test_server_errors_seen_from_the_real_cli_are_transient(self):
+        # Result events recorded from Claude Code 2.1.337 against a loopback
+        # server that answered every request with this status.
+        for status, text in ((500, "Internal server error"), (503, "Service unavailable"), (529, "Overloaded")):
+            run = self.run_dir / str(status)
+            run.mkdir()
+            event = {"type": "result", "subtype": "success", "is_error": True, "api_error_status": status,
+                     "terminal_reason": "api_error", "result": f"API Error: {status} {text}. This is a server-side issue, "
+                     "usually temporary \u2014 try again in a moment."}
+            subprocess.run([sys.executable, "-B", str(BASE / "bin/appdev_monitor.py"), "stream", str(run)],
+                           input=json.dumps(event) + "\n", text=True, capture_output=True, check=True)
+            progress = G.load(run / "progress.json")
+            self.assertEqual((progress["api_error"], progress["api_transient"], progress["usage_limit"]), (True, True, False), status)
+
     def test_attribution_is_off_unless_the_target_sets_it(self):
         G.configure(self.run_dir, LAUNCHER, self.root, "local")
         self.assertEqual(G.load(self.run_dir / "settings.json")["attribution"], {"commit": "", "pr": ""})
