@@ -386,4 +386,57 @@ After these fixes, with a scoped `GH_TOKEN` exported, the sandbox run (`--recove
 - Concurrency above one development slot; repository-labelled metrics; two concurrent metrics runs.
 - Other language servers, and an LSP that follows the worktree.
 - Managed settings or a corporate proxy overriding the sandbox or metrics destination (none was present).
-- `claude-code-setup`, `security-guidance`, `feature-dev`, dynamic workflows and the native slash commands: unchanged from the decisions in sections 6.3 and 6.5.
+- `claude-code-setup`, `security-guidance`, `feature-dev`, dynamic workflows and the native slash commands: unchanged from the decisions in sections 6.3 and 6.5. Dynamic workflows were compared later; see section 9.
+
+## 9. Workflow comparison, versions and usage (2026-12-05)
+
+### 9.1 Native dynamic workflow against AppDev's foreground path
+
+Claude Code 2.1.337, the same private disposable target, base `b0f0015`, the same two issues (`subtract`, and a security-relevant safe `divide`), local only. Acceptance checks outside both clones were written before the workflow arm ran and before the AppDev results were read. The workflow arm was a plain `claude -p` session on Sonnet with project/local settings, a `Workflow` allow rule, a blocked push URL and an observation-only hook. The arms ran one after the other and did not have identical permissions.
+
+| | AppDev `start 2 --issues=1,2` | Native workflow |
+| --- | --- | --- |
+| Hidden checks | both pass | both pass |
+| Wall time | 293 s | 143 s |
+| List-price estimate | $0.91 | $0.61 |
+| Models | Haiku and Sonnet developers, Sonnet reviewers | Sonnet only, as asked in the prompt |
+| Agents | 4 foreground | 4 workflow agents |
+| Branches | second stacked on the first | independent; they conflict with each other |
+| Reviewer's own probe script | security reviewer ran one, in the run's scratch directory | not run: that arm's permission settings did not allow it, so the review was partly by reading |
+| End state | verified checkpoint | report text only |
+
+**What AppDev's controls could see.** The `PreToolUse` hook received the one `Workflow` call and the workflow agents' own tool calls (with `agent_id` and type `workflow-subagent`). It received no `Agent` or `Task` call for any of the four agents; only `SubagentStart` and `SubagentStop` reported them. AppDev's model and route-prefix admission and its refusal to dispatch after a drain request act on `Agent`/`Task` in `PreToolUse`, so none of them would apply inside a workflow. Command guards on Bash would still see the agents' commands.
+
+**Decision: keep dynamic workflows disabled in AppDev runs.** The faster, cheaper result is one sample of two tiny tasks and does not outweigh losing dispatch admission. Reconsider if a hook can inspect and refuse each workflow agent before it starts. Not tested: stopping a workflow mid-run, a usage limit inside a workflow, publication, and larger tasks.
+
+### 9.2 Completion rule, observed
+
+Two AppDev local runs of the same two issues in one clone. The first ended on its first complete report (293 s, 25 turns, four agents) with no further rounds. The second counted the verified earlier record: it started no agent, reran the tests and finished in 47 s of session time (12 turns, $0.20).
+
+### 9.3 Versions and usage impact
+
+AppDev needs Claude Code 2.1.261 or later, and 2.1.285 for `--native-sandbox`. Plugin versions and licences were read from the local copy of the official marketplace (`0222014`); AppDev redistributes none of them. "Not measured" means no usage claim is made.
+
+| Plugin | Version | Licence | Components | Measured usage impact |
+| --- | --- | --- | --- | --- |
+| pr-review-toolkit | 1.0.1 | Apache-2.0 | agents, commands | One specialist added over three tasks: about 15% more time and 21% higher estimate, no better result |
+| claude-code-setup | 1.0.0 | Apache-2.0 | skills | Not measured |
+| security-guidance | 2.0.23 | Apache-2.0 | hooks | Not measured; adds model calls of its own |
+| feature-dev | 1.0.1 | Apache-2.0 | agents, commands | Not measured |
+| code-simplifier | 1.0.0 | Apache-2.0 | agents | Not measured |
+| code-review | 1.0.1 | Apache-2.0 | commands | Not measured |
+| commit-commands | 1.0.1 | Apache-2.0 | commands | Not measured |
+| hookify | 0.1.1 | Apache-2.0 | agents, commands, skills, hooks | Not measured |
+| pyright-lsp | 1.0.0 | Apache-2.0 | language server | About 266 MB peak for the session; one tiny task, no time difference seen |
+| gopls-lsp, rust-analyzer-lsp, typescript-lsp | 1.0.0 | Apache-2.0 | language server | Not measured |
+
+| Native capability | Seen in an AppDev run on 2.1.336 | Minimum version stated in the official docs (read 2026-12-05) | Measured usage impact |
+| --- | --- | --- | --- |
+| `/simplify`, `/code-review`, `/security-review`, `/verify`, `/doctor` | listed | none stated for the base command; some options have their own | Not measured |
+| `/batch` | listed | 2.1.281 only for use outside a Git repository | Not measured |
+| `/skill-doctor` | listed | 2.1.252 (from a page summary) | Not measured |
+| Dynamic workflows | disabled by AppDev | none stated for the feature; some options have their own | Section 9.1 |
+| Native sandbox | opt-in | none stated; AppDev requires 2.1.285 | No matched comparison |
+| OpenTelemetry metrics | opt-in | none stated for the base feature; some variables have their own | No difference attributable on one task |
+
+Sources: [commands](https://code.claude.com/docs/en/commands), [workflows](https://code.claude.com/docs/en/workflows), [sandboxing](https://code.claude.com/docs/en/sandboxing), [monitoring](https://code.claude.com/docs/en/monitoring-usage).
