@@ -567,6 +567,7 @@ printf 'PASS worker context, repeated progress, colored output and exact private
 cp "$work/presentation/activity.log" "$late_run/activity.log"
 cp "$work/presentation/events.jsonl" "$late_run/events.jsonl"
 [[ $(bash "$appdev" logs --lines 0) == '' ]]
+[[ $(timeout 30 bash "$appdev" logs --lines 0 -f 2>/dev/null) == '' ]]
 [[ $(bash "$appdev" logs --lines 1 --color never) == *'[TOOL ERROR]'* ]]
 [[ $(bash "$appdev" logs --lines 2 --color auto | wc -l) == 2 ]]
 [[ $(env -u NO_COLOR TERM=xterm bash "$appdev" logs --lines 1 --color always) == *$'\e['* ]]

@@ -379,6 +379,8 @@ class GuardTests(unittest.TestCase):
             "b": {"state": "COMPLETED", "task": "review: #6"}}}}))
         text = G.overview(self.run_dir, self.root, "RUNNING")
         self.assertIn("State:   RUNNING", text)
+        # Seen live: the summary suggested an option the launcher rejected.
+        self.assertIn("appdev logs --follow ", text)
         self.assertIn("1 working, 1 ended", text)
         self.assertIn("routine: #7 add a line  [now: Writing calc.py]", text)
         self.assertIn("appdev stop", text)
