@@ -71,7 +71,7 @@ appdev status
 appdev stop
 ```
 
-`appdev status` begins with **What is going on**: whether the run is running, done, blocked or needs you; why; the agents still working; work on this computer that is not on `origin/main`; the final report; and the commands to run next. Every run ends by printing the same summary. The sections under *Details* keep the underlying evidence.
+`appdev status` begins with **What is going on**: whether the run is running, done, blocked or needs you; why; the agents still working; work on this computer that is not yet in `origin/main`, on every local branch with or without a worktree folder, saying whether it was pushed; the final report; and the commands to run next. Branches whose changes already reached `main`, also by squash or rebase, are only counted. `appdev status --github` adds each branch's pull request. The comparison uses what was last fetched. Every run ends by printing the same summary. The sections under *Details* keep the underlying evidence.
 
 The examples use the installed `appdev` command. From an AppDev development checkout, use the path of its `bin/appdev` instead.
 
@@ -260,7 +260,7 @@ appdev recover
 appdev start 2 --recover
 ```
 
-The `recover` command is read-only and lists worktree HEADs, branches, locks and dirty paths. Starting after an unverified run requires the explicit `--recover` flag. The new run records all existing worktrees and references the previous run. Brain must reconcile that work before claiming replacements. The launcher does not commit, stash, reset, prune or back up file contents automatically; preserve the actual worktrees and inspect orphaned writers first. Do not run another controller against the same target from another clone/host. The local lock covers only one Git common directory and its linked worktrees. It cannot provide distributed exclusion or detect every orphan after forced termination.
+The `recover` command is read-only and lists worktree HEADs, branches, locks and dirty paths, then names the folders to look at and the commands to run next. Starting after an unverified run requires the explicit `--recover` flag. The new run records all existing worktrees and references the previous run. Brain must reconcile that work before claiming replacements. The launcher does not commit, stash, reset, prune or back up file contents automatically; preserve the actual worktrees and inspect orphaned writers first. Do not run another controller against the same target from another clone/host. The local lock covers only one Git common directory and its linked worktrees. It cannot provide distributed exclusion or detect every orphan after forced termination.
 
 If an earlier `appdev` shell function or alias exists, remove it so that the installed command is used.
 

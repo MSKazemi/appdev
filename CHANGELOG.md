@@ -5,6 +5,8 @@ Notable changes to AppDev. The project is an experimental alpha; versions follow
 ## [Unreleased]
 
 ### Fixed
+- The "Work on this computer" summary left out branches without a worktree folder and listed squash- or rebase-merged branches as unfinished. It now covers every local branch, only counts those already in `main`, says whether the rest were pushed, and with `status --github` names their pull requests.
+- `appdev recover` printed an inventory with no explanation. It now names the folders to look at and the commands to run next.
 - While a run was active, `appdev status` suggested `appdev logs -f`, which was rejected. It now suggests `appdev logs --follow`, and `-f` is accepted as well.
 
 ### Changed
